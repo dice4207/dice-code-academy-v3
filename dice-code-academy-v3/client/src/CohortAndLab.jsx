@@ -1,0 +1,172 @@
+import React, { useEffect, useRef } from 'react';
+import { cohortSchedule } from './cohortSchedule.js';
+import { taskFlowLabs } from './taskFlowLabs.js';
+
+const starter = '/mern-bootcamp-week-01';
+const template = 'https://github.com/dice4207/mern-bootcamp-week-01';
+const fileTree = `mern-bootcamp-week-01/
+├── .github/
+│   ├── workflows/
+│   │   └── grade.yml
+│   └── pull_request_template.md
+├── .vscode/
+│   └── extensions.json
+├── assets/
+│   └── placeholder.png
+├── starter-code/
+│   ├── contact.html
+│   └── index.html
+├── tests/
+│   └── htmlCheck.test.js
+├── INSTRUCTIONS.md
+├── package-lock.json
+├── package.json
+└── README.md`;
+
+const rubric = [
+  ['Git workflow', 'Cloned a template copy or fork, made at least four distinct commits, and opened a pull request.', 'Uploaded files through the website or used a single commit.'],
+  ['Semantic HTML', 'Uses header, nav, main, and footer correctly on all three pages.', 'Uses only generic div elements for page layout.'],
+  ['Links and assets', 'All three pages link to one another, and images include alt text.', 'Relative links are broken or images lack alt attributes.'],
+  ['Contact form', 'Uses a form with labels paired to its input and textarea fields, including type="email" for email.', 'Fields lack paired labels or appropriate input types.'],
+  ['Deployment', 'The live GitHub Pages site loads and its URL is in README.md.', 'Only local files are available or the published site cannot be opened.'],
+];
+
+function usePageHeading(title) {
+  const heading = useRef(null);
+  useEffect(() => {
+    document.title = title + ' | Dice Jones Code Academy';
+    window.scrollTo(0, 0);
+    heading.current?.focus({ preventScroll: true });
+    return () => { document.title = 'Dice Jones Code Academy'; };
+  }, [title]);
+  return heading;
+}
+
+export function CohortSchedulePage() {
+  const heading = usePageHeading('Weekly cohort schedule');
+  return <main className="wrap lesson-page">
+    <nav className="lesson-breadcrumb" aria-label="Course navigation"><a href="#pricing">Back to programs</a><a href="#account">Academy dashboard</a></nav>
+    <article className="panel lesson-article">
+      <h1 ref={heading} tabIndex={-1}>Weekly cohort schedule</h1>
+      <p>Plan for 10–12 hours of structured study and coding per week. The workshop and office hours total 2½ live hours. Instructor preparation and asynchronous review bring the planned weekly commitment to about 4–5 hours.</p>
+      <ol className="cohort-schedule">
+        {cohortSchedule.map(({ day, title, minutes, description }) => <li key={day}>
+          <h2>{day} · {title}</h2>
+          <p>{minutes && <strong>{minutes} minutes. </strong>}{description}</p>
+        </li>)}
+      </ol>
+      <p>Your instructor provides the Zoom links and start times. The Sunday deadline follows your cohort’s time zone, which defaults to Central time.</p>
+    </article>
+  </main>;
+}
+
+export function WeekOneLab({ instructor }) {
+  const heading = usePageHeading('Week 1 portfolio lab');
+  return <main className="wrap lesson-page">
+    <nav className="lesson-breadcrumb" aria-label="Course navigation"><a href={instructor ? '#account' : '#course-week-1'}>{instructor ? 'Academy dashboard' : 'Back to Week 1'}</a><a href="#cohort-schedule">Cohort schedule</a></nav>
+    <article className="panel lesson-article">
+      <p className="eyebrow">Week 1 lab</p>
+      <h1 ref={heading} tabIndex={-1}>Build a three-page developer portfolio</h1>
+      <p>Set up your development environment, practice terminal and Git workflows, and publish a semantic HTML site with Home, Projects, and Contact pages.</p>
+      <div className="actions">
+        <a className="button" href={template + '/generate'} target="_blank" rel="noreferrer">Use this GitHub template</a>
+        <a className="button outline" href="/mern-bootcamp-week-01-structure.svg" download>Download diagram SVG</a>
+      </div>
+      <details className="lesson-content">
+        <summary>Show code</summary>
+        <div className="lesson-body">
+          <pre tabIndex={0}><code>{fileTree}</code></pre>
+          <p>View the source on GitHub or preview the files in your browser.</p>
+          <ul>
+            {['index.html', 'contact.html'].map(file => <li key={file}>
+              <a href={template + '/blob/main/starter-code/' + file} target="_blank" rel="noreferrer">View {file} source</a>
+              {' · '}<a href={starter + '/starter-code/' + file} target="_blank" rel="noreferrer">Preview {file}</a>
+            </li>)}
+            <li><a href={template + '/blob/main/INSTRUCTIONS.md'} target="_blank" rel="noreferrer">Read INSTRUCTIONS.md</a></li>
+          </ul>
+        </div>
+      </details>
+      <h2>Lab exercises</h2>
+      <ol className="lab-exercises">
+        <li><strong>Set up and clone.</strong> Create a repository from the template, or fork it if your instructor requests an upstream PR. Clone your copy, open the repository root in VS Code, and run <code>git switch -c week-1-portfolio</code>. Start Live Server from the root and open <code>starter-code/index.html</code>.</li>
+        <li><strong>Build all three pages.</strong> Follow the TODOs in Home, create <code>starter-code/projects.html</code>, and build the Contact form with labeled name, email, and message fields. Keep navigation and landmarks consistent. Use HTML only for this lab.</li>
+        <li><strong>Make at least four commits.</strong> Commit Home, Projects, Contact, and documentation separately. Push your feature branch and open a pull request into <code>main</code> in your copy. A template copy has its own Git history.</li>
+        <li><strong>Publish on GitHub Pages.</strong> Move all three completed HTML files to the repository root and change Home’s image path to <code>./assets/placeholder.png</code>. Retest and commit the move before merging into <code>main</code>. In Settings → Pages, choose Deploy from a branch, <code>main</code>, and <code>/(root)</code>. Test the deployed site and add the live URL to your README and PR description.</li>
+        <li><strong>Submit the PR.</strong> Paste its URL in the Week 1 submission form. Mentored cohorts submit by Sunday at 11:59 p.m. in the cohort time zone. Keep the repository and PR accessible to your instructor.</li>
+      </ol>
+      <p><a href="https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site" target="_blank" rel="noreferrer">GitHub Pages publishing guide</a></p>
+      <h2>Grading rubric</h2>
+      <p>Run <code>npm test</code> and check the Autograde Submission result on your pull request. The rubric also covers the published site and your Git workflow.</p>
+      <div className="rubric-scroll" tabIndex={0} role="region" aria-label="Week 1 grading rubric">
+        <table className="lab-rubric">
+          <thead><tr><th scope="col">Criteria</th><th scope="col">Pass (100%)</th><th scope="col">Needs Revision</th></tr></thead>
+          <tbody>{rubric.map(([criterion, pass, revise]) => <tr key={criterion}>
+            <th scope="row">{criterion}</th><td>{pass}</td><td>{revise}</td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+    </article>
+  </main>;
+}
+
+export function TaskFlowOverview({ instructor }) {
+  const heading = usePageHeading('TaskFlow lab milestones');
+  return <main className="wrap lesson-page">
+    <nav className="lesson-breadcrumb" aria-label="Course navigation">
+      <a href={instructor ? '#account' : '#course-week-2'}>{instructor ? 'Academy dashboard' : 'Back to the roadmap'}</a>
+    </nav>
+    <article className="panel lesson-article">
+      <h1 ref={heading} tabIndex={-1}>TaskFlow lab milestones</h1>
+      <p>Start each week from its own GitHub template. Each one includes the baseline you need for that week’s work.</p>
+      <div className="rubric-scroll" tabIndex={0} role="region" aria-label="Weeks 2–8 milestone overview">
+        <table className="lab-rubric">
+          <thead><tr><th scope="col">Week</th><th scope="col">Lab project</th><th scope="col">Core deliverable</th><th scope="col">Deployment target</th></tr></thead>
+          <tbody>{Object.values(taskFlowLabs).map(lab => <tr key={lab.week}>
+            <th scope="row">{lab.week}</th>
+            <td><a href={'#lesson/week-' + lab.week + '-lab'}>{lab.title}</a></td>
+            <td>{lab.deliverable}</td><td>{lab.target}</td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+      <p className="actions">
+        <a className="button outline" href="/dice-code-academy-offline-labs.zip" download>Download all eight lab diagrams for offline study</a>
+        <a className="button outline" href="/course-progress-worksheet.html" target="_blank" rel="noreferrer">Open or print the progress worksheet</a>
+      </p>
+      <p className="mini">The ZIP includes diagrams, checklists, and the worksheet. The worksheet is also available separately to print or fill in.</p>
+    </article>
+  </main>;
+}
+
+export function TaskFlowLab({ week, instructor }) {
+  const lab = taskFlowLabs[week];
+  const heading = usePageHeading(lab.title);
+  const repo = 'https://github.com/dice4207/' + lab.name;
+
+  return <main className="wrap lesson-page">
+    <nav className="lesson-breadcrumb" aria-label="Course navigation">
+      <a href={instructor ? '#account' : '#course-week-' + week}>{instructor ? 'Academy dashboard' : 'Back to Week ' + week}</a>
+      <a href="#lesson/taskflow-labs">All TaskFlow labs</a>
+    </nav>
+    <article className="panel lesson-article">
+      <p className="eyebrow">Week {week} lab</p>
+      <h1 ref={heading} tabIndex={-1}>{lab.title}</h1>
+      <p>{lab.deliverable}</p>
+      <p><strong>Deployment target</strong> {lab.target}</p>
+      <div className="actions">
+        <a className="button" href={repo + '/generate'} target="_blank" rel="noreferrer">Use this GitHub template</a>
+        <a className="button outline" href={'/' + lab.name + '-structure.svg'} download>Download diagram SVG</a>
+      </div>
+      <details className="lesson-content">
+        <summary>Show code</summary>
+        <div className="lesson-body">
+          <pre tabIndex={0}><code>{lab.tree}</code></pre>
+          <p><a href={repo} target="_blank" rel="noreferrer">Browse starter source</a></p>
+          <p><a href={repo + '/blob/main/INSTRUCTIONS.md'} target="_blank" rel="noreferrer">Read INSTRUCTIONS.md</a></p>
+        </div>
+      </details>
+      <h2>Lab checklist</h2>
+      <ol className="lab-exercises">{lab.checks.map(check => <li key={check}>{check}</li>)}</ol>
+      <p>Run <code>npm test</code>, then open a pull request into <code>main</code>. Complete the submission template and check the Autograde Submission result. Include your deployed URL when the lab calls for one.</p>
+    </article>
+  </main>;
+}

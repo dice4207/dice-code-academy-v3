@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 1222" role="img" aria-labelledby="title desc">
+  <title id="title">Week 8 starter structure</title>
+  <desc id="desc">File tree for mern-bootcamp-week-08. An equivalent text tree is on the lab page.</desc>
+  <rect width="740" height="1222" rx="16" fill="#121d2e"/>
+  <text x="30" y="39" font-family="system-ui,sans-serif" font-size="24" font-weight="700" fill="#f5a543">Week 8 · Full-Stack Capstone</text>
+  <g font-family="monospace" font-size="16" fill="#ecf3fa" xml:space="preserve">
+    <text x="30" y="72">mern-bootcamp-week-08/</text>
+    <text x="30" y="95">├── .github/</text>
+    <text x="30" y="118">│   ├── workflows/</text>
+    <text x="30" y="141">│   │   └── grade.yml</text>
+    <text x="30" y="164">│   └── pull_request_template.md</text>
+    <text x="30" y="187">├── client/</text>
+    <text x="30" y="210">│   ├── src/</text>
+    <text x="30" y="233">│   │   ├── api/</text>
+    <text x="30" y="256">│   │   │   └── tasksApi.js</text>
+    <text x="30" y="279">│   │   ├── components/</text>
+    <text x="30" y="302">│   │   │   ├── Header.jsx</text>
+    <text x="30" y="325">│   │   │   └── TaskForm.jsx</text>
+    <text x="30" y="348">│   │   ├── context/</text>
+    <text x="30" y="371">│   │   │   └── AuthContext.jsx</text>
+    <text x="30" y="394">│   │   ├── App.jsx</text>
+    <text x="30" y="417">│   │   ├── main.jsx</text>
+    <text x="30" y="440">│   │   └── styles.css</text>
+    <text x="30" y="463">│   ├── .env.example</text>
+    <text x="30" y="486">│   ├── index.html</text>
+    <text x="30" y="509">│   ├── package-lock.json</text>
+    <text x="30" y="532">│   ├── package.json</text>
+    <text x="30" y="555">│   └── vite.config.js</text>
+    <text x="30" y="578">├── server/</text>
+    <text x="30" y="601">│   ├── src/</text>
+    <text x="30" y="624">│   │   ├── config/</text>
+    <text x="30" y="647">│   │   │   ├── auth.js</text>
+    <text x="30" y="670">│   │   │   └── db.js</text>
+    <text x="30" y="693">│   │   ├── controllers/</text>
+    <text x="30" y="716">│   │   │   └── taskController.js</text>
+    <text x="30" y="739">│   │   ├── middleware/</text>
+    <text x="30" y="762">│   │   │   ├── authMiddleware.js</text>
+    <text x="30" y="785">│   │   │   └── handleError.js</text>
+    <text x="30" y="808">│   │   ├── models/</text>
+    <text x="30" y="831">│   │   │   ├── Task.js</text>
+    <text x="30" y="854">│   │   │   └── User.js</text>
+    <text x="30" y="877">│   │   ├── routes/</text>
+    <text x="30" y="900">│   │   │   ├── authRoutes.js</text>
+    <text x="30" y="923">│   │   │   └── taskRoutes.js</text>
+    <text x="30" y="946">│   │   └── server.js</text>
+    <text x="30" y="969">│   ├── .env.example</text>
+    <text x="30" y="992">│   ├── package-lock.json</text>
+    <text x="30" y="1015">│   └── package.json</text>
+    <text x="30" y="1038">├── tests/</text>
+    <text x="30" y="1061">│   └── api.test.js</text>
+    <text x="30" y="1084">├── .gitignore</text>
+    <text x="30" y="1107">├── INSTRUCTIONS.md</text>
+    <text x="30" y="1130">├── package-lock.json</text>
+    <text x="30" y="1153">├── package.json</text>
+    <text x="30" y="1176">└── README.md</text>
+  </g>
+</svg>

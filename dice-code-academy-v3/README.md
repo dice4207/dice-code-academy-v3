@@ -1,0 +1,89 @@
+# Dice Jones Code Academy — MERN V3
+
+A runnable **development starter** for an online coding academy. React + Vite frontend; Node + Express API; MongoDB data models; Stripe Checkout integration (configuration required). No secrets or node_modules included.
+
+## Quick start
+
+Prerequisites: Node.js 20+, npm, and a running local MongoDB instance (or a MongoDB Atlas URI).
+
+1. Copy `server/.env.example` to `server/.env`.
+2. Set `MONGODB_URI` and a random `JWT_SECRET` of at least 32 characters. Keep the .env file private.
+3. In the project root run `npm install` then `npm run install:all`.
+4. Run `npm run dev` and visit http://localhost:5173.
+5. Create an account. To grant *your own account* instructor access, run `cd server && node src/promote.js you@example.com` then sign out and sign in again.
+
+## Free course browser test
+
+From the project root, with dependencies and Chrome installed, run:
+
+```powershell
+npm.cmd run test:starter --prefix client
+```
+
+The test starts its own local frontend and checks the course at desktop and phone widths. It covers completion, saved progress, review retries, and the password visibility controls. It runs without MongoDB or payment credentials.
+
+## Capstone browser test
+
+With the client and server dependencies, Chrome, and MongoDB installed, run this from the project root:
+
+```powershell
+npm.cmd run test:capstone --prefix client
+```
+
+If `mongod` is outside your PATH, set `ACADEMY_MONGOD` to the executable path before running the test. It starts its own temporary database and API, builds the frontend in a temporary directory, and checks enrolled access, the Week 8 download, project submission, instructor review, and revision history.
+
+## Enroll a pilot student
+
+Ask the pilot student to register, then use the server's configured academy database to grant that account self-paced access:
+
+```powershell
+npm.cmd run enroll:pilot --prefix server -- student@example.com
+```
+
+Replace the example email with their registration email. The student can reload the academy to see the enrolled lessons. This grants course access without a checkout or payment record. Existing self-paced and mentorship plans are preserved.
+
+## Cohort 1 enrollment and launch
+
+- Open `/#enroll` to preview the application page. Applications are saved in MongoDB, with one record per email for Cohort 1.
+- Sign in as an instructor and open `/#cohort-launch` to review applications and plan the four weeks before a Monday start. The planning date and checklist are stored in that browser.
+- The application page shows 10 planned seats, proposed tuition of $499, and pending refund terms. Confirm the public start date, tuition, and refund window before opening paid enrollment.
+- TaskFlow is shown using a local screenshot. Update the showcase when a hosted demo is available.
+
+## Payment setup
+
+Create **two one-time Stripe Prices** in your own Stripe account: $299 for self-paced and $799 for mentorship. Set `STRIPE_SECRET_KEY`, `STRIPE_PRICE_SELF`, `STRIPE_PRICE_MENTORED`, and `STRIPE_WEBHOOK_SECRET` in `server/.env`. Forward Stripe events to `POST /api/payments/webhook`; listen for `checkout.session.completed`. The backend checks the Stripe webhook signature and paid status before unlocking a plan. Configure `PUBLIC_URL` to your actual site origin for success/cancel redirects. **Never** put Stripe keys or database credentials in client code. Test in Stripe test mode before enabling live payments.
+
+## Features
+
+- Free no-login HTML lesson with retries, hints, and sandboxed HTML preview
+- Registration/login, bcrypt password hashing, HTTP-only signed JWT session cookie, role checks
+- 8-week roadmap, instructor-authored lessons, student progress in MongoDB
+- Student project submissions, instructor feedback, instructor stats
+- Cohort creation, Wednesday 90-minute workshops and Friday 60-minute office hours, maximum 10 seats per cohort, student join and meeting link
+- Stripe Checkout server sessions and verified webhook fulfillment
+- Responsive React student and instructor views
+
+## Important launch limitations / production checklist
+
+This is an **MVP development starter, not a production-ready paid school**. In particular:
+
+- **Capacity operations:** cohort joins use an atomic MongoDB capacity counter with rollback on failed seat insertion. Before production, add transactional reservation/reconciliation and test concurrent joins, cancellations, and payment failures.
+- **Payments & cohort capacity:** payment grants mentorship plan but does not reserve a cohort seat. Before selling limited seats, implement an atomic seat hold/booking workflow and refund/waitlist policy.
+- **Stripe webhook:** add idempotent event tracking and reconciliation for failed fulfillment, refunds and disputes; handle all relevant Stripe event types.
+- **Security:** deploy with HTTPS and secure cookie settings, CSRF protection for state-changing cookie-authenticated requests, robust auth email verification/password reset, abuse controls, audit logs and backups. Keep same-origin deployment or configure CORS carefully.
+- **Course delivery:** 29 enrolled lessons start with VS Code, the terminal, Git, GitHub, and Hello World, then build toward a MERN task dashboard. Each week includes guided examples and checks. Instructors can publish supplemental lessons alongside them. Pilot the lessons and review assessment needs before selling the course.
+
+- **Live sessions:** meeting links are entered manually; video calls, meeting times, attendance, reminders, calendar invitations and recordings are not integrated.
+- **Student safety:** validate external links and moderate submissions; never execute untrusted student code on the backend.
+- **Legal/operations:** publish privacy policy, terms, refund policy, accessibility review, instructor availability, and clarify that completion certificates are not accredited qualifications.
+- **Database:** use a managed production MongoDB service with proper backups and least-privilege credentials.
+
+## TaskFlow labs (Weeks 2–8)
+
+The enrolled roadmap links to a milestone overview and individual labs with source trees, downloadable SVG diagrams, and instructions. Each Monday has a separate GitHub template at `dice4207/mern-bootcamp-week-02` through `dice4207/mern-bootcamp-week-08`. The Week 3 assertions are expected to report failures until students implement the function stubs. The Week 8 template is the deployment path for the TaskFlow capstone.
+
+Each starter has an Autograde Submission workflow and pull request checklist. MongoDB grading in Weeks 7 and 8 uses a disposable local database. The [instructor code review reply](docs/instructor-code-review.md) is available for GitHub Saved Replies.
+
+## About the supplied `8-Week.zip`
+
+Enrolled students can download the supplemental MERN task tracker example from the Week 8 roadmap. The archive is in `server/resources` and is served through the authenticated lesson API. It runs as a separate local app with its own database and test accounts. Use the Week 8 GitHub template for the TaskFlow capstone.

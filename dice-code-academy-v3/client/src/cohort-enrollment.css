@@ -1,0 +1,105 @@
+.cohort-enrollment {
+  --enroll-ink: #f6f5f1;
+  --enroll-muted: #bfcadb;
+  --enroll-line: #334258;
+  --enroll-accent: #ffbd70;
+  background: #101823;
+  color: var(--enroll-ink);
+  min-height: 100vh;
+  line-height: 1.55;
+}
+.cohort-enrollment .wrap { max-width: 1160px; }
+.enroll-header { position: static; backdrop-filter: none; background: #101823; border-bottom: 1px solid var(--enroll-line); }
+.enroll-header-inner { min-height: 68px; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.enroll-brand, .enroll-home { display: inline-flex; align-items: center; gap: .55rem; text-decoration: none; color: var(--enroll-ink); }
+.enroll-brand { font-weight: 750; }
+.enroll-brand svg { color: var(--enroll-accent); flex: none; }
+.enroll-home { font-size: .9rem; color: var(--enroll-muted); }
+.enroll-hero {
+  background: radial-gradient(ellipse at 82% 5%, #304151 0, #192535 40%, #101823 78%);
+  border-bottom: 1px solid var(--enroll-line);
+  padding-block: clamp(3.5rem, 8vw, 7rem) clamp(3rem, 7vw, 6rem);
+}
+.enroll-kicker { color: var(--enroll-accent); font-size: .84rem; letter-spacing: .12em; text-transform: uppercase; font-weight: 750; }
+.enroll-hero h1, .enroll-section h2 {
+  font-family: 'Space Grotesk', system-ui, sans-serif;
+  font-weight: 700;
+  line-height: 1.06;
+  letter-spacing: -.045em;
+}
+.enroll-hero h1 { max-width: 925px; margin: 1rem 0 1.3rem; font-size: clamp(2.75rem, 6.5vw, 5.75rem); }
+.enroll-hero h1 em { color: var(--enroll-accent); font-style: normal; }
+.enroll-lede { max-width: 650px; font-size: clamp(1.05rem, 2vw, 1.3rem); color: var(--enroll-muted); margin: 0 0 1.6rem; }
+.enroll-cta {
+  background: var(--enroll-accent);
+  color: #162131;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .65rem;
+  padding: .8rem 1.15rem;
+  min-height: 46px;
+}
+.enroll-cta:hover { background: #ffd09a; }
+.enroll-meta { font-size: .9rem; color: var(--enroll-muted); margin-bottom: 0; }
+.enroll-section { padding-block: clamp(2.6rem, 5.5vw, 4.8rem); }
+.enroll-section h2 { margin: 0 0 1.4rem; font-size: clamp(2rem, 4.5vw, 3.45rem); }
+.enroll-section h3 { margin: .4rem 0; font-size: 1.13rem; }
+.enroll-section p { color: var(--enroll-muted); }
+.enroll-section p.enroll-kicker { color: var(--enroll-accent); }
+.enroll-audiences { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+.enroll-audiences article { padding: 1.25rem; border: 1px solid var(--enroll-line); border-radius: 1rem; background: #182333; }
+.enroll-audiences article svg { color: var(--enroll-accent); margin-bottom: .35rem; }
+.enroll-audiences article p { margin: .35rem 0 0; }
+.enroll-demo, .enroll-support { background: #172333; border-block: 1px solid var(--enroll-line); }
+.enroll-demo-layout { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.6fr); align-items: center; gap: clamp(1rem, 4vw, 4rem); }
+.enroll-demo figure { margin: 0; }
+.enroll-demo img { display: block; width: 100%; height: auto; border-radius: .8rem; border: 1px solid #637487; }
+.enroll-demo figcaption { color: var(--enroll-muted); font-size: .86rem; margin-top: .6rem; }
+.enroll-source { display: inline-flex; align-items: center; gap: .45rem; color: var(--enroll-accent); }
+.enroll-curriculum { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; align-items: start; }
+.enroll-curriculum details { border: 1px solid var(--enroll-line); border-radius: .7rem; background: #182333; }
+.enroll-curriculum summary { padding: 1rem; cursor: pointer; }
+.enroll-curriculum summary span { color: var(--enroll-accent); font-size: .88rem; margin-inline: .4rem .7rem; }
+.enroll-curriculum details p { margin: 0; padding: 0 1rem 1rem; }
+.enroll-support ol { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 2rem; }
+.enroll-support li { padding: 1rem 0; border-top: 1px solid var(--enroll-line); display: grid; grid-template-columns: 6.7rem minmax(0, 1fr); align-items: baseline; gap: .75rem; }
+.enroll-support li > span { color: var(--enroll-accent); font-size: .9rem; font-weight: 750; }
+.enroll-support li p { margin: .3rem 0 0; }
+.enroll-apply { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: clamp(1rem, 4vw, 4rem); align-items: start; }
+.enroll-apply p.enroll-price { color: var(--enroll-ink); font-size: clamp(2.8rem, 7vw, 5rem); line-height: 1.1; margin-block: .3rem; font-weight: 740; }
+.enroll-form-panel { background: #192637; border: 1px solid var(--enroll-line); border-radius: 1rem; padding: clamp(1rem, 3.5vw, 2rem); }
+.enroll-form-panel h3 { margin: 0 0 1rem; font-size: 1.4rem; }
+.enroll-form-panel fieldset { display: grid; gap: .85rem; border: 0; padding: 0; margin: 0; min-width: 0; }
+.enroll-form-panel input, .enroll-form-panel select, .enroll-form-panel textarea { scroll-margin: 1rem; }
+.enroll-form-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.enroll-form-note { font-size: .86rem; margin: .05rem 0; }
+.enroll-form-panel p.enroll-error { color: #ffc3b4; margin: 0; }
+.cohort-enrollment :is(a, button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--enroll-accent);
+  outline-offset: 4px;
+}
+.cohort-launch { max-width: 980px; }
+.launch-date { max-width: 17rem; margin-block: 1.1rem; }
+.launch-week { padding-top: .7rem; margin-top: 1.5rem; border-top: 1px solid #334258; }
+.launch-week h2, .launch-inbox h2 { font-size: 1.25rem; }
+.launch-week ul, .launch-applications { padding: 0; list-style: none; }
+.launch-week li + li { margin-top: .8rem; }
+.launch-week label { display: flex; align-items: flex-start; gap: .7rem; font-weight: 400; }
+.launch-week input[type=checkbox] { width: 1.1rem; height: 1.1rem; flex: none; margin: .15rem 0 0; accent-color: #f5a543; }
+.launch-week label span span { display: block; color: #b5c2d4; margin-top: .2rem; }
+.launch-inbox { margin-top: 1.2rem; }
+.launch-inbox-heading { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.launch-applications li { border-top: 1px solid #334258; padding: .8rem 0; overflow-wrap: anywhere; }
+.launch-applications p { margin: .3rem 0; }
+.launch-goal { white-space: pre-wrap; }
+@media (max-width: 740px) {
+  .enroll-audiences, .enroll-demo-layout, .enroll-apply, .enroll-support ol { grid-template-columns: 1fr; }
+  .enroll-curriculum { grid-template-columns: 1fr; }
+}
+@media (max-width: 420px) {
+  .enroll-home { font-size: 0; gap: 0; }
+  .enroll-home svg { width: 22px; height: 22px; }
+  .enroll-form-row { grid-template-columns: 1fr; }
+  .enroll-support li { grid-template-columns: 5.4rem minmax(0, 1fr); gap: .4rem; }
+}

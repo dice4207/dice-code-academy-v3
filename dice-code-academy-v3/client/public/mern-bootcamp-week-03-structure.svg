@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 440" role="img" aria-labelledby="title desc">
+  <title id="title">Week 3 starter structure</title>
+  <desc id="desc">File tree for mern-bootcamp-week-03. An equivalent text tree is on the lab page.</desc>
+  <rect width="740" height="440" rx="16" fill="#121d2e"/>
+  <text x="30" y="39" font-family="system-ui,sans-serif" font-size="24" font-weight="700" fill="#f5a543">Week 3 · TaskFlow Logic</text>
+  <g font-family="monospace" font-size="16" fill="#ecf3fa" xml:space="preserve">
+    <text x="30" y="72">mern-bootcamp-week-03/</text>
+    <text x="30" y="95">├── .github/</text>
+    <text x="30" y="118">│   ├── workflows/</text>
+    <text x="30" y="141">│   │   └── grade.yml</text>
+    <text x="30" y="164">│   └── pull_request_template.md</text>
+    <text x="30" y="187">├── src/</text>
+    <text x="30" y="210">│   ├── sampleData.js</text>
+    <text x="30" y="233">│   └── taskManager.js</text>
+    <text x="30" y="256">├── tests/</text>
+    <text x="30" y="279">│   ├── runTests.js</text>
+    <text x="30" y="302">│   └── taskManager.test.js</text>
+    <text x="30" y="325">├── INSTRUCTIONS.md</text>
+    <text x="30" y="348">├── package-lock.json</text>
+    <text x="30" y="371">├── package.json</text>
+    <text x="30" y="394">└── README.md</text>
+  </g>
+</svg>

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>My Learning Tracker</title>
+  <style>
+    body {
+      margin: 2rem auto;
+      max-width: 36rem;
+      padding: 0 1rem;
+      font-family: system-ui, sans-serif;
+    }
+
+    .tracker {
+      color: #14213d;
+      background-color: #edf4ff;
+      padding: 1.5rem;
+      border-radius: 12px;
+    }
+
+    button {
+      font: inherit;
+      padding: 0.5rem 0.75rem;
+    }
+  </style>
+</head>
+<body>
+  <main class="tracker">
+    <h1>My Learning Tracker</h1>
+    <p>I am practicing web development one session at a time.</p>
+    <p>Practice sessions: <output id="sessions" aria-label="Practice sessions">0</output></p>
+    <button type="button" id="log-session">Log a session</button>
+  </main>
+
+  <script>
+    let sessions = 0;
+    const display = document.querySelector('#sessions');
+    const logButton = document.querySelector('#log-session');
+
+    logButton.addEventListener('click', () => {
+      sessions += 1;
+      display.textContent = sessions;
+    });
+
+    // Add a Reset button and its click listener here.
+  </script>
+</body>
+</html>

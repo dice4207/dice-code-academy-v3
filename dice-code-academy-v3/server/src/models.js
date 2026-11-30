@@ -1,0 +1,22 @@
+import mongoose from 'mongoose';
+const {Schema,model}=mongoose;
+const cohortApplication = new Schema({
+  cohort: { type: String, required: true },
+  name: { type: String, required: true, maxlength: 80 },
+  email: { type: String, required: true, maxlength: 200 },
+  github: { type: String, required: true, maxlength: 39 },
+  operatingSystem: { type: String, enum: ['Windows', 'macOS', 'Linux', 'Other'], required: true },
+  timezone: { type: String, required: true, maxlength: 80 },
+  goal: { type: String, required: true, maxlength: 1000 },
+}, { timestamps: true });
+cohortApplication.index({ cohort: 1, email: 1 }, { unique: true });
+cohortApplication.index({ cohort: 1, createdAt: -1, _id: -1 });
+export const CohortApplication = model('AcademyCohortApplication', cohortApplication);
+export const User=model('AcademyUser',new Schema({name:{type:String,required:true},email:{type:String,required:true,unique:true,lowercase:true},passwordHash:{type:String,required:true},role:{type:String,enum:['student','instructor'],default:'student'},plan:{type:String,enum:['free','self','mentored'],default:'free'},stripeCustomerId:String},{timestamps:true}));
+export const Progress=model('AcademyProgress',new Schema({user:{type:Schema.Types.ObjectId,ref:'AcademyUser',required:true},week:{type:Number,min:1,max:8,required:true},completed:{type:Boolean,default:false}},{timestamps:true}));Progress.schema.index({user:1,week:1},{unique:true});
+export const Lesson=model('AcademyLesson',new Schema({week:{type:Number,min:1,max:8,required:true},title:{type:String,required:true},content:{type:String,default:''},published:{type:Boolean,default:false}},{timestamps:true}));
+const cohortSession = new Schema({ day: { type: String, required: true }, minutes: { type: Number, min: 1, required: true } }, { _id: false });
+export const Cohort=model('AcademyCohort',new Schema({name:{type:String,required:true},startDate:{type:Date,required:true},capacity:{type:Number,default:10,max:10,min:1},filled:{type:Number,default:0,min:0},meetingUrl:{type:String,default:''},timezone:{type:String,default:'America/Chicago'},sessionDays:[String],sessionMinutes:Number,sessions:{type:[cohortSession],default:undefined}},{timestamps:true}));
+export const Seat=model('AcademySeat',new Schema({cohort:{type:Schema.Types.ObjectId,ref:'AcademyCohort',required:true},user:{type:Schema.Types.ObjectId,ref:'AcademyUser',required:true}},{timestamps:true}));Seat.schema.index({cohort:1,user:1},{unique:true});
+export const Submission=model('AcademySubmission',new Schema({user:{type:Schema.Types.ObjectId,ref:'AcademyUser',required:true},week:{type:Number,min:1,max:8,required:true},url:{type:String,required:true},notes:{type:String,default:''},feedback:{type:String,default:''},status:{type:String,enum:['submitted','reviewed'],default:'submitted'}},{timestamps:true}));
+export const Payment=model('AcademyPayment',new Schema({sessionId:{type:String,unique:true,required:true},user:{type:Schema.Types.ObjectId,ref:'AcademyUser',required:true},plan:{type:String,enum:['self','mentored'],required:true},status:{type:String,enum:['pending','paid'],default:'pending'}},{timestamps:true}));
