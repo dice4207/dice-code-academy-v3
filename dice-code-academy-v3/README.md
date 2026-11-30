@@ -59,6 +59,32 @@ The local checkout-session unit test does not contact Stripe and needs no API ke
 npm.cmd run test:payments --prefix server
 ```
 
+## Firebase Hosting and Cloud Run deployment
+
+The repository includes a Firebase Hosting rewrite for `/api/**` to a Cloud Run service named `dice-academy-api` in `us-central1`. The root `Dockerfile` packages the API and the two client modules it imports at runtime. `.firebaserc` selects the existing `dice-jones-academy` Google Cloud project as the staging default; use a separate project for production.
+
+Before a public launch:
+
+1. Sign in to Firebase and Google Cloud, choose separate staging and production projects, and enable billing for Cloud Run. Create MongoDB Atlas databases and store their connection URIs in Google Secret Manager. Do not use the local `server/.env` in a deployment.
+2. For staging, set Cloud Run secrets for `MONGODB_URI`, `JWT_SECRET`, the Stripe **test** secret key, both Stripe **test** price IDs, and (after creating the endpoint in step 4) the Stripe test webhook signing secret. Set `NODE_ENV=production` and `PUBLIC_URL=https://STAGING_PROJECT_ID.web.app`. Grant the Cloud Run service identity access only to those secrets. Then deploy the API from the repository root:
+
+   ```powershell
+   gcloud run deploy dice-academy-api --source . --project PROJECT_ID --region us-central1 --allow-unauthenticated
+   ```
+
+   Use the staging project ID in place of `PROJECT_ID`. The webhook secret can be added after initial deployment; until then, webhook requests return 503.
+3. Build the frontend and deploy Firebase Hosting:
+
+   ```powershell
+   npm.cmd run build --prefix client
+   firebase.cmd deploy --only hosting --project STAGING_PROJECT_ID
+   ```
+
+4. In the Stripe **test** account, register `https://STAGING_PROJECT_ID.web.app/api/payments/webhook` for `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, and `charge.refunded`. Save its signing secret in Secret Manager, attach it to the staging Cloud Run service, and verify the deployed health route and both checkout plans.
+5. After staging passes, repeat in the separate production project using **live** Stripe keys, live prices, and a live webhook endpoint at `https://PRODUCTION_PROJECT_ID.web.app/api/payments/webhook`. Create the one-time Academy prices only after confirming the course tax treatment; never reuse the test price IDs.
+
+Cloud Run requires a billing-enabled Google Cloud project. Stripe Tax is not enabled in the Academy Checkout code yet; do not assume tax is collected until the business confirms its registrations and tax behavior. Keep test keys and prices in staging so visitors to the production site cannot mistake test checkout for live enrollment.
+
 ## Features
 
 - Free no-login HTML lesson with retries, hints, and sandboxed HTML preview
