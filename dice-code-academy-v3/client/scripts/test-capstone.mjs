@@ -177,8 +177,7 @@ try {
     assert((await mutate(student, 'PUT', '/api/progress/' + week, { completed: true })).ok());
   }
   await student.goto(url);
-  await student.getByRole('link', { name: 'Open Week 8' }).click();
-  console.log('Week 8 diagnostic:', JSON.stringify({ url: student.url(), body: (await student.locator('body').innerText()).slice(-1200), weekEight: await student.locator('#course-week-8').innerText().catch(() => null) }));
+  await student.getByRole('link', { name: 'Open Week 8', exact: true }).click();
   const [download] = await Promise.all([
     student.waitForEvent('download', { timeout: 15000 }),
     student.getByRole('link', { name: 'Download the MERN task tracker starter' }).click(),

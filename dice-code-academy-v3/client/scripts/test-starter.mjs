@@ -19,13 +19,13 @@ try {
     assert.equal(await page.locator(':focus').textContent(), 'Skip to main content');
     await page.keyboard.press('Enter');
     assert.equal(await page.locator(':focus').getAttribute('id'), 'top');
-    await page.getByRole('link', { name: 'Free course', exact: true }).click();
-    await page.getByRole('link', { name: 'Start with HTML' }).click();
+    const starterPath = page.locator('#starter-path');
+    await starterPath.getByRole('link', { name: 'Start with HTML', exact: true }).click();
     const header = await page.locator('header').boundingBox();
     const html = page.locator('#free');
     assert((await html.boundingBox()).y >= header.height - 1);
 
-    const editor = html.getByRole('textbox', { name: 'HTML editor' });
+    const editor = html.getByRole('textbox', { name: 'Your HTML code' });
     await editor.fill('<h1>Hello, world!</h1><p>I am learning HTML.</p><ul><li>Read</li><li>Write</li></ul>');
     await html.getByRole('button', { name: 'Run and check' }).click();
     await html.getByText('1 of 3 checks passed.').waitFor();
