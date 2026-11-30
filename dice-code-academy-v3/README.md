@@ -51,7 +51,7 @@ Replace the example email with their registration email. The student can reload 
 
 ## Payment setup
 
-Create **two one-time Stripe Prices** in your own Stripe account: $299 for self-paced and $799 for mentorship. Set `STRIPE_SECRET_KEY`, `STRIPE_PRICE_SELF`, `STRIPE_PRICE_MENTORED`, and `STRIPE_WEBHOOK_SECRET` in `server/.env`. Forward `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, and `charge.refunded` events to `POST /api/payments/webhook`. The backend checks the Stripe webhook signature before updating access. Configure `PUBLIC_URL` to your actual site origin for success/cancel redirects. **Never** put Stripe keys or database credentials in client code. Test in Stripe test mode before enabling live payments.
+Create **two one-time Stripe Prices** in your Stripe account: one for self-paced and one for mentorship. Set `STRIPE_SECRET_KEY`, `STRIPE_PRICE_SELF`, `STRIPE_PRICE_MENTORED`, and `STRIPE_WEBHOOK_SECRET` in `server/.env`. The API key is needed to create Checkout Sessions; signature verification uses the webhook secret independently. Forward `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, and `charge.refunded` events to `POST /api/payments/webhook`. Configure `PUBLIC_URL` to your actual site origin for success/cancel redirects. **Never** put Stripe keys or database credentials in client code. Test in Stripe test mode before enabling live payments.
 
 The local checkout-session unit test does not contact Stripe and needs no API keys:
 

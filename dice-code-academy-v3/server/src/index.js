@@ -15,9 +15,9 @@ const stripe=process.env.STRIPE_SECRET_KEY?new Stripe(process.env.STRIPE_SECRET_
 const origin=process.env.PUBLIC_URL||'http://localhost:5173';
 // Stripe needs the unmodified raw request body to verify its signature.
 app.post('/api/payments/webhook',express.raw({type:'application/json'}),async(req,res)=>{
-  if(!stripe||!process.env.STRIPE_WEBHOOK_SECRET)return res.sendStatus(503);
+  if(!process.env.STRIPE_WEBHOOK_SECRET)return res.sendStatus(503);
   let event;
-  try{event=stripe.webhooks.constructEvent(req.body,req.headers['stripe-signature'],process.env.STRIPE_WEBHOOK_SECRET)}catch{return res.sendStatus(400)}
+  try{event=Stripe.webhooks.constructEvent(req.body,req.headers['stripe-signature'],process.env.STRIPE_WEBHOOK_SECRET)}catch{return res.sendStatus(400)}
   try{
     if(event.type==='checkout.session.completed'||event.type==='checkout.session.async_payment_succeeded'){
       const session=event.data.object;

@@ -60,7 +60,7 @@ try {
       MONGODB_URI: mongoUri,
       JWT_SECRET: randomBytes(32).toString('hex'),
       PORT: String(apiPort),
-      STRIPE_SECRET_KEY: 'sk_test_academy_capstone',
+      STRIPE_SECRET_KEY: '',
       STRIPE_WEBHOOK_SECRET: 'whsec_academy_capstone_test_secret',
     },
   });
