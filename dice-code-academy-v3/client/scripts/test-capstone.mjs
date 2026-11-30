@@ -122,6 +122,11 @@ try {
   assert.equal((await student.request.get(url + downloadPath)).status(), 403);
   const users = mongoose.connection.collection('academyusers');
   const payments = mongoose.connection.collection('academypayments');
+  const paymentCountBeforeUnconfiguredCheckout = await payments.countDocuments();
+  const unavailableCheckout = await mutate(student, 'POST', '/api/payments/checkout', { plan: 'self' });
+  assert.equal(unavailableCheckout.status(), 503);
+  assert.deepEqual(await unavailableCheckout.json(), { error: 'Payments are not configured yet' });
+  assert.equal(await payments.countDocuments(), paymentCountBeforeUnconfiguredCheckout, 'Unconfigured checkout must not create a pending payment');
   assert.equal((await users.updateOne({ email: 'instructor@example.test' }, { $set: { role: 'instructor' } })).modifiedCount, 1);
   assert.equal((await users.updateOne({ email: 'mentored@example.test' }, { $set: { plan: 'mentored' } })).modifiedCount, 1);
 
