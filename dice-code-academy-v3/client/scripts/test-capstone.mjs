@@ -89,6 +89,10 @@ try {
     await page.request.get(url + '/api/health');
     const csrfToken = (await page.request.storageState()).cookies.find(cookie => cookie.name === 'academy_csrf')?.value;
     assert(csrfToken, 'API did not issue a CSRF token');
+    const rejected = await page.request.post(url + '/api/auth/register', {
+      data: { name, email: name.toLowerCase() + '@example.test', password: 'capstone-test-password' },
+    });
+    assert.equal(rejected.status(), 403, 'Registration without a CSRF header must be rejected');
     const response = await page.request.post(url + '/api/auth/register', {
       data: { name, email: name.toLowerCase() + '@example.test', password: 'capstone-test-password' },
       headers: { 'X-CSRF-Token': csrfToken },
