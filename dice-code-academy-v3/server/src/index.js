@@ -1,11 +1,12 @@
 import 'dotenv/config';
 import { fileURLToPath } from 'node:url';
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import express from 'express';import helmet from 'helmet';import cookieParser from 'cookie-parser';import rateLimit from 'express-rate-limit';import mongoose from 'mongoose';import bcrypt from 'bcryptjs';import jwt from 'jsonwebtoken';import Stripe from 'stripe';import {z} from 'zod';
 import {User,Progress,Lesson,Cohort,Seat,Submission,Payment,CohortApplication} from './models.js';
 import {courseLessons} from './course.js';
 import { curriculum } from '../../client/src/curriculum.js';
 import { liveSessions } from '../../client/src/cohortSchedule.js';
+import { createCheckoutSession } from './payments.js';
 if(!process.env.JWT_SECRET || process.env.JWT_SECRET.length<32) throw Error('Set a strong JWT_SECRET in server/.env');
 if(!process.env.MONGODB_URI) throw Error('Set MONGODB_URI in server/.env');
 await mongoose.connect(process.env.MONGODB_URI);const app=express();app.disable('x-powered-by');app.use(helmet());app.use(cookieParser());
@@ -269,14 +270,7 @@ app.post('/api/payments/checkout',auth,wrap(async(req,res)=>{
   const {plan}=parse(z.object({plan:z.enum(['self','mentored'])}),req.body);
   const price=plan==='self'?process.env.STRIPE_PRICE_SELF:process.env.STRIPE_PRICE_MENTORED;
   if(!stripe||!price)return res.status(503).json({error:'Payments are not configured yet'});
-  const requestId=randomUUID();
-  await Payment.create({sessionId:'pending:'+requestId,requestId,user:req.user.id,plan});
-  const session=await stripe.checkout.sessions.create({
-    mode:'payment',line_items:[{price,quantity:1}],customer_email:req.user.email,
-    client_reference_id:String(req.user.id),success_url:`${origin}/?checkout=success`,
-    cancel_url:`${origin}/?checkout=cancel`,metadata:{userId:String(req.user.id),plan,paymentRequestId:requestId},
-  },{idempotencyKey:requestId});
-  await Payment.updateOne({requestId},{$set:{sessionId:session.id}});
+  const session=await createCheckoutSession({stripe,Payment,user:req.user,plan,price,origin});
   res.json({url:session.url});
 }));
 app.get('/api/health',(req,res)=>res.json({ok:true}));
