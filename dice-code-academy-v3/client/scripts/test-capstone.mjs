@@ -146,9 +146,9 @@ try {
     id: 'cs_test_delayed_success',
     payment_intent: 'pi_test_delayed_success',
     client_reference_id: String(webhookUser._id),
-    metadata: { plan: 'self' },
+    metadata: { plan: 'self', paymentRequestId: 'request_delayed_success' },
   };
-  await payments.insertOne({ sessionId: pendingSession.id, user: webhookUser._id, plan: 'self', status: 'pending', createdAt: new Date(), updatedAt: new Date() });
+  await payments.insertOne({ sessionId: 'pending:request_delayed_success', requestId: 'request_delayed_success', user: webhookUser._id, plan: 'self', status: 'pending', createdAt: new Date(), updatedAt: new Date() });
   async function sendStripeEvent(type, object) {
     const payload = JSON.stringify({ id: 'evt_test_' + type.replaceAll('.', '_'), type, data: { object } });
     const signature = Stripe.webhooks.generateTestHeaderString({ payload, secret: 'whsec_academy_capstone_test_secret' });
@@ -161,6 +161,7 @@ try {
   assert((await sendStripeEvent('checkout.session.completed', { ...pendingSession, payment_status: 'unpaid' })).ok);
   assert.equal((await users.findOne({ email: 'free@example.test' })).plan, 'free');
   assert.equal((await payments.findOne({ sessionId: pendingSession.id })).status, 'pending');
+  assert.equal((await payments.findOne({ requestId: 'request_delayed_success' })).sessionId, pendingSession.id, 'Webhook should link a pre-created payment request to its Stripe session');
   const successEvent = 'checkout.session.async_payment_succeeded';
   assert((await sendStripeEvent(successEvent, { ...pendingSession, payment_status: 'paid' })).ok);
   assert((await sendStripeEvent(successEvent, { ...pendingSession, payment_status: 'paid' })).ok);
@@ -179,8 +180,8 @@ try {
   assert((await sendStripeEvent(successEvent, { ...pendingSession, payment_status: 'paid' })).ok);
   assert.equal((await users.findOne({ email: 'free@example.test' })).plan, 'free', 'A retried success event must not restore refunded access');
 
-  const failedSession = { ...pendingSession, id: 'cs_test_delayed_failure', metadata: { plan: 'mentored' } };
-  await payments.insertOne({ sessionId: failedSession.id, user: webhookUser._id, plan: 'mentored', status: 'pending', createdAt: new Date(), updatedAt: new Date() });
+  const failedSession = { ...pendingSession, id: 'cs_test_delayed_failure', metadata: { plan: 'mentored', paymentRequestId: 'request_delayed_failure' } };
+  await payments.insertOne({ sessionId: 'pending:request_delayed_failure', requestId: 'request_delayed_failure', user: webhookUser._id, plan: 'mentored', status: 'pending', createdAt: new Date(), updatedAt: new Date() });
   assert((await sendStripeEvent('checkout.session.async_payment_failed', { ...failedSession, payment_status: 'unpaid' })).ok);
   assert.equal((await payments.findOne({ sessionId: failedSession.id })).status, 'failed');
   assert.equal((await users.findOne({ email: 'free@example.test' })).plan, 'free');

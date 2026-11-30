@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import { fileURLToPath } from 'node:url';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import express from 'express';import helmet from 'helmet';import cookieParser from 'cookie-parser';import rateLimit from 'express-rate-limit';import mongoose from 'mongoose';import bcrypt from 'bcryptjs';import jwt from 'jsonwebtoken';import Stripe from 'stripe';import {z} from 'zod';
 import {User,Progress,Lesson,Cohort,Seat,Submission,Payment,CohortApplication} from './models.js';
 import {courseLessons} from './course.js';
@@ -20,14 +20,22 @@ app.post('/api/payments/webhook',express.raw({type:'application/json'}),async(re
   try{
     if(event.type==='checkout.session.completed'||event.type==='checkout.session.async_payment_succeeded'){
       const session=event.data.object;
-      if(session.payment_status!=='paid')return res.json({received:true});
       const plan=session.metadata?.plan;
       const userId=session.client_reference_id;
       if(!['self','mentored'].includes(plan)||!userId||!mongoose.isObjectIdOrHexString(userId))return res.sendStatus(400);
+      const paymentMatch={$or:[{sessionId:session.id},...(session.metadata?.paymentRequestId?[{requestId:session.metadata.paymentRequestId}]:[])],user:userId,plan};
+      if(session.payment_status!=='paid'){
+        const linked=await Payment.findOneAndUpdate({...paymentMatch,status:{$in:['pending','failed']}},{$set:{sessionId:session.id}},{new:true});
+        if(linked)return res.json({received:true});
+        const existing=await Payment.findOne({$or:paymentMatch.$or});
+        if(!existing)throw new Error('Checkout payment record is not available yet.');
+        if(String(existing.user)!==userId||existing.plan!==plan)return res.sendStatus(400);
+        return res.json({received:true});
+      }
       const paymentIntentId=typeof session.payment_intent==='string'?session.payment_intent:session.payment_intent?.id;
       const payment=await Payment.findOneAndUpdate(
-        {sessionId:session.id,user:userId,plan,status:{$ne:'refunded'}},
-        {$set:{status:'paid',...(paymentIntentId?{paymentIntentId}:{})}},
+        {...paymentMatch,status:{$ne:'refunded'}},
+        {$set:{sessionId:session.id,status:'paid',...(paymentIntentId?{paymentIntentId}:{})}},
         {new:true},
       );
       if(!payment){
@@ -49,9 +57,10 @@ app.post('/api/payments/webhook',express.raw({type:'application/json'}),async(re
       const plan=session.metadata?.plan;
       const userId=session.client_reference_id;
       if(!['self','mentored'].includes(plan)||!userId||!mongoose.isObjectIdOrHexString(userId))return res.sendStatus(400);
-      const failed=await Payment.updateOne({sessionId:session.id,user:userId,plan,status:'pending'},{$set:{status:'failed'}});
+      const paymentMatch={$or:[{sessionId:session.id},...(session.metadata?.paymentRequestId?[{requestId:session.metadata.paymentRequestId}]:[])],user:userId,plan,status:'pending'};
+      const failed=await Payment.updateOne(paymentMatch,{$set:{sessionId:session.id,status:'failed'}});
       if(failed.matchedCount===0){
-        const existing=await Payment.findOne({sessionId:session.id});
+        const existing=await Payment.findOne({$or:paymentMatch.$or});
         if(!existing)throw new Error('Checkout payment record is not available yet.');
         if(String(existing.user)!==userId||existing.plan!==plan)return res.sendStatus(400);
       }
@@ -256,7 +265,20 @@ app.put('/api/instructor/lessons/:id', auth, instructor, wrap(async (req, res) =
 }));
 app.post('/api/instructor/cohorts',auth,instructor,wrap(async(req,res)=>{const d=parse(z.object({name:z.string().min(3).max(100),startDate:z.coerce.date(),meetingUrl:z.union([z.literal(''),z.string().url()]).default(''),timezone:z.string().max(80).default('America/Chicago')}),req.body);res.status(201).json(await Cohort.create({...d,capacity:10,sessionDays:liveSessions.map(session => session.day),sessions:liveSessions}))}));
 app.patch('/api/instructor/submissions/:id',auth,instructor,wrap(async(req,res)=>{const d=parse(z.object({feedback:z.string().trim().min(1).max(3000)}),req.body);const doc=await Submission.findByIdAndUpdate(req.params.id,{$set:{...d,status:'reviewed'}},{new:true});if(!doc)return res.sendStatus(404);res.json(doc)}));
-app.post('/api/payments/checkout',auth,wrap(async(req,res)=>{const {plan}=parse(z.object({plan:z.enum(['self','mentored'])}),req.body);const price=plan==='self'?process.env.STRIPE_PRICE_SELF:process.env.STRIPE_PRICE_MENTORED;if(!stripe||!price)return res.status(503).json({error:'Payments are not configured yet'});const session=await stripe.checkout.sessions.create({mode:'payment',line_items:[{price,quantity:1}],customer_email:req.user.email,client_reference_id:String(req.user.id),success_url:`${origin}/?checkout=success`,cancel_url:`${origin}/?checkout=cancel`,metadata:{userId:String(req.user.id),plan}});await Payment.create({sessionId:session.id,user:req.user.id,plan});res.json({url:session.url})}));
+app.post('/api/payments/checkout',auth,wrap(async(req,res)=>{
+  const {plan}=parse(z.object({plan:z.enum(['self','mentored'])}),req.body);
+  const price=plan==='self'?process.env.STRIPE_PRICE_SELF:process.env.STRIPE_PRICE_MENTORED;
+  if(!stripe||!price)return res.status(503).json({error:'Payments are not configured yet'});
+  const requestId=randomUUID();
+  await Payment.create({sessionId:'pending:'+requestId,requestId,user:req.user.id,plan});
+  const session=await stripe.checkout.sessions.create({
+    mode:'payment',line_items:[{price,quantity:1}],customer_email:req.user.email,
+    client_reference_id:String(req.user.id),success_url:`${origin}/?checkout=success`,
+    cancel_url:`${origin}/?checkout=cancel`,metadata:{userId:String(req.user.id),plan,paymentRequestId:requestId},
+  },{idempotencyKey:requestId});
+  await Payment.updateOne({requestId},{$set:{sessionId:session.id}});
+  res.json({url:session.url});
+}));
 app.get('/api/health',(req,res)=>res.json({ok:true}));
 app.use((err,req,res,next)=>{console.error(err);res.status(err.status||500).json({error:err.status?err.message:'Server error'})});
 app.listen(Number(process.env.PORT)||4000,()=>console.log('Academy API listening'));
