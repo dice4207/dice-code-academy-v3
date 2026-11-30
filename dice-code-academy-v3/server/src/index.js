@@ -24,29 +24,62 @@ app.post('/api/payments/webhook',express.raw({type:'application/json'}),async(re
       const plan=session.metadata?.plan;
       const userId=session.client_reference_id;
       if(!['self','mentored'].includes(plan)||!userId||!mongoose.isObjectIdOrHexString(userId))return res.sendStatus(400);
+      const paymentIntentId=typeof session.payment_intent==='string'?session.payment_intent:session.payment_intent?.id;
       const payment=await Payment.findOneAndUpdate(
-        {sessionId:session.id,user:userId,plan},
-        {$set:{status:'paid'}},
+        {sessionId:session.id,user:userId,plan,status:{$ne:'refunded'}},
+        {$set:{status:'paid',...(paymentIntentId?{paymentIntentId}:{})}},
         {new:true},
       );
       if(!payment){
-        const existing=await Payment.exists({sessionId:session.id});
+        const existing=await Payment.findOne({sessionId:session.id});
+        if(existing?.status==='refunded')return res.json({received:true});
         if(existing)return res.sendStatus(400);
         throw new Error('Checkout payment record is not available yet.');
       }
       const user=await User.findById(payment.user);
       if(!user)throw new Error('Checkout customer account is not available.');
       const rank={free:0,self:1,mentored:2};
+      if(user.manualPlan===undefined)user.manualPlan=user.plan;
       if(rank[payment.plan]>rank[user.plan]){
         user.plan=payment.plan;
-        await user.save();
       }
+      await user.save();
     }else if(event.type==='checkout.session.async_payment_failed'){
       const session=event.data.object;
       const plan=session.metadata?.plan;
       const userId=session.client_reference_id;
       if(!['self','mentored'].includes(plan)||!userId||!mongoose.isObjectIdOrHexString(userId))return res.sendStatus(400);
-      await Payment.updateOne({sessionId:session.id,user:userId,plan,status:'pending'},{$set:{status:'failed'}});
+      const failed=await Payment.updateOne({sessionId:session.id,user:userId,plan,status:'pending'},{$set:{status:'failed'}});
+      if(failed.matchedCount===0){
+        const existing=await Payment.findOne({sessionId:session.id});
+        if(!existing)throw new Error('Checkout payment record is not available yet.');
+        if(String(existing.user)!==userId||existing.plan!==plan)return res.sendStatus(400);
+      }
+    }else if(event.type==='charge.refunded'){
+      const charge=event.data.object;
+      if(!Number.isFinite(charge.amount)||charge.amount<=0||!Number.isFinite(charge.amount_refunded)||charge.amount_refunded<charge.amount)return res.json({received:true});
+      const paymentIntentId=typeof charge.payment_intent==='string'?charge.payment_intent:charge.payment_intent?.id;
+      if(!paymentIntentId)return res.json({received:true});
+      let payment=await Payment.findOneAndUpdate(
+        {paymentIntentId,status:'paid'},
+        {$set:{status:'refunded'}},
+        {new:false},
+      );
+      if(!payment){
+        payment=await Payment.findOne({paymentIntentId});
+        if(!payment)throw new Error('Refunded payment record is not available yet.');
+        if(payment.status!=='refunded')return res.json({received:true});
+      }
+      const user=await User.findById(payment.user);
+      if(!user)throw new Error('Refunded customer account is not available.');
+      const rank={free:0,self:1,mentored:2};
+      const manualPlan=user.manualPlan??user.plan;
+      const activePayments=await Payment.find({user:user._id,status:'paid'}).select('plan').lean();
+      const restoredPlan=activePayments.reduce((best,item)=>rank[item.plan]>rank[best]?item.plan:best,manualPlan);
+      if(rank[restoredPlan]<rank[user.plan]){
+        user.plan=restoredPlan;
+        await user.save();
+      }
     }
     res.json({received:true});
   }catch(e){console.error('Webhook processing failed',e);res.sendStatus(500)}

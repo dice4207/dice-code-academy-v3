@@ -116,7 +116,7 @@ try {
   const student = await register('Student', { width: 390, height: 844 });
   const instructor = await register('Instructor', { width: 1280, height: 900 });
   await register('Mentored', { width: 390, height: 844 });
-  await register('Free', { width: 390, height: 844 });
+  const free = await register('Free', { width: 390, height: 844 });
   const downloadPath = '/api/lessons/week-8/starter';
   assert.equal((await fetch(url + downloadPath, { headers: { Connection: 'close' }, signal: AbortSignal.timeout(10000) })).status, 401);
   assert.equal((await student.request.get(url + downloadPath)).status(), 403);
@@ -144,6 +144,7 @@ try {
   const webhookUser = await users.findOne({ email: 'free@example.test' });
   const pendingSession = {
     id: 'cs_test_delayed_success',
+    payment_intent: 'pi_test_delayed_success',
     client_reference_id: String(webhookUser._id),
     metadata: { plan: 'self' },
   };
@@ -165,13 +166,25 @@ try {
   assert((await sendStripeEvent(successEvent, { ...pendingSession, payment_status: 'paid' })).ok);
   assert.equal((await users.findOne({ email: 'free@example.test' })).plan, 'self');
   assert.equal((await payments.findOne({ sessionId: pendingSession.id })).status, 'paid');
+  assert.equal((await free.request.get(url + downloadPath)).status(), 200);
+
+  const refundedCharge = { payment_intent: pendingSession.payment_intent, amount: 1000, amount_refunded: 400 };
+  assert((await sendStripeEvent('charge.refunded', refundedCharge)).ok);
+  assert.equal((await users.findOne({ email: 'free@example.test' })).plan, 'self', 'Partial refunds must preserve course access');
+  assert.equal((await payments.findOne({ sessionId: pendingSession.id })).status, 'paid');
+  assert((await sendStripeEvent('charge.refunded', { ...refundedCharge, amount_refunded: 1000 })).ok);
+  assert.equal((await users.findOne({ email: 'free@example.test' })).plan, 'free');
+  assert.equal((await payments.findOne({ sessionId: pendingSession.id })).status, 'refunded');
+  assert.equal((await free.request.get(url + downloadPath)).status(), 403);
+  assert((await sendStripeEvent(successEvent, { ...pendingSession, payment_status: 'paid' })).ok);
+  assert.equal((await users.findOne({ email: 'free@example.test' })).plan, 'free', 'A retried success event must not restore refunded access');
 
   const failedSession = { ...pendingSession, id: 'cs_test_delayed_failure', metadata: { plan: 'mentored' } };
   await payments.insertOne({ sessionId: failedSession.id, user: webhookUser._id, plan: 'mentored', status: 'pending', createdAt: new Date(), updatedAt: new Date() });
   assert((await sendStripeEvent('checkout.session.async_payment_failed', { ...failedSession, payment_status: 'unpaid' })).ok);
   assert.equal((await payments.findOne({ sessionId: failedSession.id })).status, 'failed');
-  assert.equal((await users.findOne({ email: 'free@example.test' })).plan, 'self');
-  console.log('Stripe webhook delayed payment, retry, and failure handling passed.');
+  assert.equal((await users.findOne({ email: 'free@example.test' })).plan, 'free');
+  console.log('Stripe webhook success, retry, failure, partial refund, and full refund handling passed.');
 
   await instructor.goto(url);
   await student.goto(url);
@@ -241,8 +254,7 @@ try {
   const studentProgress = progress.getByRole('listitem').filter({ hasText: 'student@example.test' });
   await studentProgress.getByText('8 of 8 weeks complete').waitFor();
   await progress.getByRole('listitem').filter({ hasText: 'mentored@example.test' }).getByText('0 of 8 weeks complete').waitFor();
-  await progress.getByRole('listitem').filter({ hasText: 'free@example.test' }).getByText('0 of 8 weeks complete').waitFor();
-  assert.equal(await progress.getByRole('listitem').count(), 3);
+  assert.equal(await progress.getByRole('listitem').count(), 2);
   assert((await mutate(student, 'PUT', '/api/progress/8', { completed: false })).ok());
   await progress.getByRole('button', { name: 'Refresh progress' }).click();
   await studentProgress.getByText('7 of 8 weeks complete').waitFor();

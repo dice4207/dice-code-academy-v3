@@ -15,7 +15,7 @@ async function enroll() {
   await mongoose.connect(process.env.MONGODB_URI);
   const result = await User.updateOne(
     { email: email.data, role: 'student', plan: 'free' },
-    { $set: { plan: 'self' } },
+    { $set: { plan: 'self', manualPlan: 'self' } },
   );
   if (result.modifiedCount === 1) {
     console.log('Self-paced pilot access granted to ' + email.data);
