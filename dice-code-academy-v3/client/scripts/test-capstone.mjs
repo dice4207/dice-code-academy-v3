@@ -12,6 +12,7 @@ import { chromium } from 'playwright-core';
 import { build, preview } from 'vite';
 
 const mongoose = createRequire(new URL('../../server/package.json', import.meta.url))('mongoose');
+const Stripe = createRequire(new URL('../../server/package.json', import.meta.url))('stripe');
 const temp = await mkdtemp(join(resolve(tmpdir()), 'academy-capstone-test-'));
 const children = [];
 let frontend, browser;
@@ -59,7 +60,8 @@ try {
       MONGODB_URI: mongoUri,
       JWT_SECRET: randomBytes(32).toString('hex'),
       PORT: String(apiPort),
-      STRIPE_SECRET_KEY: '',
+      STRIPE_SECRET_KEY: 'sk_test_academy_capstone',
+      STRIPE_WEBHOOK_SECRET: 'whsec_academy_capstone_test_secret',
     },
   });
   let ready = false;
@@ -119,6 +121,7 @@ try {
   assert.equal((await fetch(url + downloadPath, { headers: { Connection: 'close' }, signal: AbortSignal.timeout(10000) })).status, 401);
   assert.equal((await student.request.get(url + downloadPath)).status(), 403);
   const users = mongoose.connection.collection('academyusers');
+  const payments = mongoose.connection.collection('academypayments');
   assert.equal((await users.updateOne({ email: 'instructor@example.test' }, { $set: { role: 'instructor' } })).modifiedCount, 1);
   assert.equal((await users.updateOne({ email: 'mentored@example.test' }, { $set: { plan: 'mentored' } })).modifiedCount, 1);
 
@@ -137,6 +140,38 @@ try {
   assert.equal((await users.findOne({ email: 'mentored@example.test' })).plan, 'mentored');
   await enrollPilot(' STUDENT@example.test ', 0);
   await enrollPilot('student@example.test', 0);
+
+  const webhookUser = await users.findOne({ email: 'free@example.test' });
+  const pendingSession = {
+    id: 'cs_test_delayed_success',
+    client_reference_id: String(webhookUser._id),
+    metadata: { plan: 'self' },
+  };
+  await payments.insertOne({ sessionId: pendingSession.id, user: webhookUser._id, plan: 'self', status: 'pending', createdAt: new Date(), updatedAt: new Date() });
+  async function sendStripeEvent(type, object) {
+    const payload = JSON.stringify({ id: 'evt_test_' + type.replaceAll('.', '_'), type, data: { object } });
+    const signature = Stripe.webhooks.generateTestHeaderString({ payload, secret: 'whsec_academy_capstone_test_secret' });
+    return fetch(apiOrigin + '/api/payments/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Stripe-Signature': signature },
+      body: payload,
+    });
+  }
+  assert((await sendStripeEvent('checkout.session.completed', { ...pendingSession, payment_status: 'unpaid' })).ok);
+  assert.equal((await users.findOne({ email: 'free@example.test' })).plan, 'free');
+  assert.equal((await payments.findOne({ sessionId: pendingSession.id })).status, 'pending');
+  const successEvent = 'checkout.session.async_payment_succeeded';
+  assert((await sendStripeEvent(successEvent, { ...pendingSession, payment_status: 'paid' })).ok);
+  assert((await sendStripeEvent(successEvent, { ...pendingSession, payment_status: 'paid' })).ok);
+  assert.equal((await users.findOne({ email: 'free@example.test' })).plan, 'self');
+  assert.equal((await payments.findOne({ sessionId: pendingSession.id })).status, 'paid');
+
+  const failedSession = { ...pendingSession, id: 'cs_test_delayed_failure', metadata: { plan: 'mentored' } };
+  await payments.insertOne({ sessionId: failedSession.id, user: webhookUser._id, plan: 'mentored', status: 'pending', createdAt: new Date(), updatedAt: new Date() });
+  assert((await sendStripeEvent('checkout.session.async_payment_failed', { ...failedSession, payment_status: 'unpaid' })).ok);
+  assert.equal((await payments.findOne({ sessionId: failedSession.id })).status, 'failed');
+  assert.equal((await users.findOne({ email: 'free@example.test' })).plan, 'self');
+  console.log('Stripe webhook delayed payment, retry, and failure handling passed.');
 
   await instructor.goto(url);
   await student.goto(url);
@@ -206,7 +241,8 @@ try {
   const studentProgress = progress.getByRole('listitem').filter({ hasText: 'student@example.test' });
   await studentProgress.getByText('8 of 8 weeks complete').waitFor();
   await progress.getByRole('listitem').filter({ hasText: 'mentored@example.test' }).getByText('0 of 8 weeks complete').waitFor();
-  assert.equal(await progress.getByRole('listitem').count(), 2);
+  await progress.getByRole('listitem').filter({ hasText: 'free@example.test' }).getByText('0 of 8 weeks complete').waitFor();
+  assert.equal(await progress.getByRole('listitem').count(), 3);
   assert((await mutate(student, 'PUT', '/api/progress/8', { completed: false })).ok());
   await progress.getByRole('button', { name: 'Refresh progress' }).click();
   await studentProgress.getByText('7 of 8 weeks complete').waitFor();

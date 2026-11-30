@@ -30,7 +30,7 @@ With the client and server dependencies, Chrome, and MongoDB installed, run this
 npm.cmd run test:capstone --prefix client
 ```
 
-If `mongod` is outside your PATH, set `ACADEMY_MONGOD` to the executable path before running the test. It starts its own temporary database and API, builds the frontend in a temporary directory, and checks enrolled access, the Week 8 download, project submission, instructor review, and revision history.
+If `mongod` is outside your PATH, set `ACADEMY_MONGOD` to the executable path before running the test. It starts its own temporary database and API, builds the frontend in a temporary directory, and checks enrolled access, the Week 8 download, project submission, instructor review, revision history, and Stripe webhook handling for delayed success, retries, and failed payments.
 
 ## Enroll a pilot student
 
@@ -69,7 +69,7 @@ This is an **MVP development starter, not a production-ready paid school**. In p
 
 - **Capacity operations:** cohort joins use an atomic MongoDB capacity counter with rollback on failed seat insertion. Before production, add transactional reservation/reconciliation and test concurrent joins, cancellations, and payment failures.
 - **Payments & cohort capacity:** payment grants mentorship plan but does not reserve a cohort seat. Before selling limited seats, implement an atomic seat hold/booking workflow and refund/waitlist policy.
-- **Stripe webhook:** add idempotent event tracking and reconciliation for failed fulfillment, refunds and disputes; handle all relevant Stripe event types.
+- **Stripe webhook:** signed events now handle paid Checkout completions, delayed payment success, and delayed payment failure; fulfillment matches the stored session, user, and plan and is safe to retry. Add operational reconciliation for missed fulfillment, refunds and disputes, and configure all required event types in Stripe.
 - **Security:** state-changing API requests require a matching CSRF cookie and `X-CSRF-Token` header. Deploy with HTTPS so session and CSRF cookies use secure transport. Robust auth email verification/password reset, broader abuse controls, audit logs and backups remain launch work. Keep the client and API same-origin or configure CORS carefully.
 - **Course delivery:** 29 enrolled lessons start with VS Code, the terminal, Git, GitHub, and Hello World, then build toward a MERN task dashboard. Each week includes guided examples and checks. Instructors can publish supplemental lessons alongside them. Pilot the lessons and review assessment needs before selling the course.
 

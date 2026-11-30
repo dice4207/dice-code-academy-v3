@@ -13,7 +13,44 @@ await CohortApplication.init();
 const stripe=process.env.STRIPE_SECRET_KEY?new Stripe(process.env.STRIPE_SECRET_KEY):null;
 const origin=process.env.PUBLIC_URL||'http://localhost:5173';
 // Stripe needs the unmodified raw request body to verify its signature.
-app.post('/api/payments/webhook',express.raw({type:'application/json'}),async(req,res)=>{if(!stripe||!process.env.STRIPE_WEBHOOK_SECRET)return res.sendStatus(503);let event;try{event=stripe.webhooks.constructEvent(req.body,req.headers['stripe-signature'],process.env.STRIPE_WEBHOOK_SECRET)}catch{return res.sendStatus(400)}try{if(event.type==='checkout.session.completed'&&event.data.object.payment_status==='paid'){const session=event.data.object;const payment=await Payment.findOneAndUpdate({sessionId:session.id},{$set:{status:'paid'}});if(payment){const user=await User.findById(payment.user);if(user){const rank={free:0,self:1,mentored:2};if(rank[payment.plan]>rank[user.plan]){user.plan=payment.plan;await user.save()}}}}res.json({received:true})}catch(e){console.error('Webhook processing failed',e);res.sendStatus(500)}});
+app.post('/api/payments/webhook',express.raw({type:'application/json'}),async(req,res)=>{
+  if(!stripe||!process.env.STRIPE_WEBHOOK_SECRET)return res.sendStatus(503);
+  let event;
+  try{event=stripe.webhooks.constructEvent(req.body,req.headers['stripe-signature'],process.env.STRIPE_WEBHOOK_SECRET)}catch{return res.sendStatus(400)}
+  try{
+    if(event.type==='checkout.session.completed'||event.type==='checkout.session.async_payment_succeeded'){
+      const session=event.data.object;
+      if(session.payment_status!=='paid')return res.json({received:true});
+      const plan=session.metadata?.plan;
+      const userId=session.client_reference_id;
+      if(!['self','mentored'].includes(plan)||!userId||!mongoose.isObjectIdOrHexString(userId))return res.sendStatus(400);
+      const payment=await Payment.findOneAndUpdate(
+        {sessionId:session.id,user:userId,plan},
+        {$set:{status:'paid'}},
+        {new:true},
+      );
+      if(!payment){
+        const existing=await Payment.exists({sessionId:session.id});
+        if(existing)return res.sendStatus(400);
+        throw new Error('Checkout payment record is not available yet.');
+      }
+      const user=await User.findById(payment.user);
+      if(!user)throw new Error('Checkout customer account is not available.');
+      const rank={free:0,self:1,mentored:2};
+      if(rank[payment.plan]>rank[user.plan]){
+        user.plan=payment.plan;
+        await user.save();
+      }
+    }else if(event.type==='checkout.session.async_payment_failed'){
+      const session=event.data.object;
+      const plan=session.metadata?.plan;
+      const userId=session.client_reference_id;
+      if(!['self','mentored'].includes(plan)||!userId||!mongoose.isObjectIdOrHexString(userId))return res.sendStatus(400);
+      await Payment.updateOne({sessionId:session.id,user:userId,plan,status:'pending'},{$set:{status:'failed'}});
+    }
+    res.json({received:true});
+  }catch(e){console.error('Webhook processing failed',e);res.sendStatus(500)}
+});
 app.use(express.json({limit:'32kb'}));app.use('/api/auth',rateLimit({windowMs:15*60*1000,limit:30,standardHeaders:'draft-7',legacyHeaders:false}));
 const wrap=f=>(req,res,next)=>Promise.resolve(f(req,res,next)).catch(next);const safeUser=u=>({id:String(u._id),name:u.name,email:u.email,role:u.role,plan:u.plan});
 const cookieOptions={httpOnly:true,sameSite:'lax',secure:process.env.NODE_ENV==='production',path:'/',maxAge:7*864e5};
