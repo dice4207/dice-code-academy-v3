@@ -12,6 +12,7 @@ import { CohortSchedulePage, TaskFlowLab, TaskFlowOverview, WeekOneLab } from '.
 import CohortEnrollment from './CohortEnrollment.jsx';
 import CohortLaunch from './CohortLaunch.jsx';
 import CourseMenu from './CourseMenu.jsx';
+import ProjectAutograde, { RoadmapAutograde } from './ProjectAutograde.jsx';
 import { CertificateMailingForm, CertificateMailingQueue, downloadCertificate } from './CertificateMailing.jsx';
 import './cohort-enrollment.css';
 function readCsrfToken(){return document.cookie.split('; ').find(cookie=>cookie.startsWith('academy_csrf='))?.slice('academy_csrf='.length)||''}
@@ -537,6 +538,7 @@ function WeeklyRoadmap({ progress, lessons, submissions, latestByWeek, onMark, o
             <p>{latest
               ? <a href={'#submission-' + latest._id}>{latest.status === 'reviewed' ? 'Read instructor feedback' : 'Project awaiting review'}</a>
               : 'Project not submitted'}</p>
+            {latest && <RoadmapAutograde submission={latest}/>}
           </div>
           <div className="actions course-week-actions">
             <button type="button" className="outline" aria-pressed={complete}
@@ -633,6 +635,11 @@ function CourseCertificate({ name, latestByWeek }) {
 function Student({user,hash}){const [progress,setProgress]=useState([]),[lessons,setLessons]=useState([]),[cohorts,setCohorts]=useState([]),[classes,setClasses]=useState([]),[submissions,setSubmissions]=useState([]),[drafts,setDrafts]=useState(()=>readProjectDrafts(user.id)),[week,setWeek]=useState(()=>hash==='#submit-capstone'?8:drafts.lastWeek??1),[notice,setNotice]=useState(''),[ready,setReady]=useState(false);const submissionVersion=useRef(0);async function load(){const version=submissionVersion.current;const requests=[api('/progress'),api('/cohorts'),api('/my-classes'),api('/submissions')];if(user.plan!=='free')requests.push(api('/lessons'));const r=await Promise.all(requests);setProgress(r[0]);setCohorts(r[1]);setClasses(r[2]);if(version===submissionVersion.current)setSubmissions(r[3]);setLessons(r[4]||[]);setReady(true)}useEffect(()=>{load().catch(e=>setNotice(e.message))},[user.plan]);async function mark(n){try{const done=progress.some(p=>p.week===n&&p.completed);await api('/progress/'+n,{method:'PUT',body:JSON.stringify({completed:!done})});await load()}catch(e){setNotice(e.message)}}const submissionInFlight = useRef(false);
 const [submitting, setSubmitting] = useState(false);
 const [submissionNotice, setSubmissionNotice] = useState('');
+const [newSubmissionId, setNewSubmissionId] = useState(null);
+const saveAutograde = useCallback((id, autograde) => {
+  submissionVersion.current += 1;
+  setSubmissions(items => items.map(item => item._id === id ? { ...item, autograde } : item));
+}, []);
 
 const [draftStorageAvailable, setDraftStorageAvailable] = useState(true);
 const { url = '', notes = '' } = drafts[week] ?? {};
@@ -656,6 +663,7 @@ async function submit(event) {
     });
     submissionVersion.current += 1;
     setSubmissions(items => [saved, ...items.filter(item => item._id !== saved._id)]);
+    setNewSubmissionId(saved._id);
     writeProjectDraft(user.id, week, null, { url, notes });
     setDrafts(current => ({ ...current, [week]: undefined }));
     setSubmissionNotice('Project submitted for instructor review.');
@@ -710,9 +718,10 @@ return  <section className="section" id="dashboard"><div className="eyebrow">STU
     document.getElementById('project-url')?.focus();
   }}>Use previous project URL</button>
 </div>}
-{Number(week) === 1 && <p>Submit your GitHub pull request URL. <a href="#lesson/week-1-lab">View the Week 1 lab and rubric</a>.</p>}{Number(week) === 8 && <CapstoneGuide/>}<label>Notes<textarea maxLength={3000} value={notes} onChange={event=>editProjectDraft({notes:event.target.value})}/></label>
+<p className="mini">Use a public GitHub pull request from the weekly starter to see automated checks. Add a deployed demo link in Notes.</p>
+{Number(week) === 1 && <p><a href="#lesson/week-1-lab">View the Week 1 lab and rubric</a>.</p>}{Number(week) === 8 && <CapstoneGuide/>}<label>Notes<textarea maxLength={3000} value={notes} onChange={event=>editProjectDraft({notes:event.target.value})}/></label>
 {(url || notes) && <p className="mini">{draftStorageAvailable ? 'Draft saved in this tab.' : 'This browser could not save your draft.'}</p>}
-<button>{submitting ? 'Submitting…' : revision ? 'Send revision' : 'Submit project'}</button></fieldset><div role="status">{submissionNotice && <p className="notice">{submissionNotice}</p>}</div></form></div><h3>My submissions</h3>{submissions.length?submissions.map(s=><div className="weekrow course-anchor" id={'submission-' + s._id} tabIndex={-1} key={s._id}><div><b>Week {s.week} · {s.status}</b><p><a href={s.url} target="_blank" rel="noreferrer">View submission</a></p>{s.notes&&<p className="project-feedback"><strong>Your submission notes</strong>{s.notes}</p>}{s.feedback&&<ProjectFeedback>{s.feedback}</ProjectFeedback>}<div className="actions">{s.status === 'reviewed' && latestByWeek.get(s.week)?._id === s._id && <button type="button" className="outline" onClick={() => chooseProject(s.week)}>Start revision</button>}<PreviousSubmission submission={s}/></div></div></div>):<p>No projects submitted yet.</p>}</>}{user.plan==='mentored'&&<><h3>Your live classes</h3><p><a href="#cohort-schedule">View the weekly cohort schedule</a>. Your instructor provides session start times and Zoom links.</p>{classes.map(c=><div className="weekrow" key={c.id}><div><b>{c.name}</b><p>Starts {new Date(c.startDate).toLocaleDateString()} · {c.timezone}</p><p>{c.sessions?.length ? c.sessions.map(session => session.day + ' (' + session.minutes + ' minutes)').join(' · ') : c.sessionDays?.join(' and ')}</p>{c.meetingUrl&&<a href={c.meetingUrl} target="_blank" rel="noreferrer">Join class meeting</a>}</div></div>)}{cohorts.map(c=><div className="weekrow" key={c._id}><div><b>{c.name}</b><p>{c.filled}/{c.capacity} seats · Starts {new Date(c.startDate).toLocaleDateString()}</p></div><button disabled={c.filled>=c.capacity} onClick={()=>join(c._id)}>Join cohort</button></div>)}</>}{notice&&<p role="status" className="notice">{notice}</p>}</section>}
+<button>{submitting ? 'Submitting…' : revision ? 'Send revision' : 'Submit project'}</button></fieldset><div role="status">{submissionNotice && <p className="notice">{submissionNotice}</p>}</div></form></div><h3>My submissions</h3>{submissions.length?submissions.map(s=><div className="weekrow course-anchor" id={'submission-' + s._id} tabIndex={-1} key={s._id}><div><b>Week {s.week} · {s.status}</b><p><a href={s.url} target="_blank" rel="noreferrer">View submission</a></p><ProjectAutograde submission={s} api={api} automatically={newSubmissionId === s._id} onResult={saveAutograde}/>{s.notes&&<p className="project-feedback"><strong>Your submission notes</strong>{s.notes}</p>}{s.feedback&&<ProjectFeedback>{s.feedback}</ProjectFeedback>}<div className="actions">{s.status === 'reviewed' && latestByWeek.get(s.week)?._id === s._id && <button type="button" className="outline" onClick={() => chooseProject(s.week)}>Start revision</button>}<PreviousSubmission submission={s}/></div></div></div>):<p>No projects submitted yet.</p>}</>}{user.plan==='mentored'&&<><h3>Your live classes</h3><p><a href="#cohort-schedule">View the weekly cohort schedule</a>. Your instructor provides session start times and Zoom links.</p>{classes.map(c=><div className="weekrow" key={c.id}><div><b>{c.name}</b><p>Starts {new Date(c.startDate).toLocaleDateString()} · {c.timezone}</p><p>{c.sessions?.length ? c.sessions.map(session => session.day + ' (' + session.minutes + ' minutes)').join(' · ') : c.sessionDays?.join(' and ')}</p>{c.meetingUrl&&<a href={c.meetingUrl} target="_blank" rel="noreferrer">Join class meeting</a>}</div></div>)}{cohorts.map(c=><div className="weekrow" key={c._id}><div><b>{c.name}</b><p>{c.filled}/{c.capacity} seats · Starts {new Date(c.startDate).toLocaleDateString()}</p></div><button disabled={c.filled>=c.capacity} onClick={()=>join(c._id)}>Join cohort</button></div>)}</>}{notice&&<p role="status" className="notice">{notice}</p>}</section>}
 const capstoneStatusLabels = {
   none: 'Not submitted',
   submitted: 'Awaiting review',
@@ -845,61 +854,93 @@ function InstructorStudentProgress({ rosterView, focusRoster }) {
   </section>;
 }
 
-function ReviewQueue({ submissions, total, page, pageSize, onPageChange, onSaved, instructorId }) {
-  const [week, setWeek] = useState('');
-  const [status, setStatus] = useState('');
-  const [followUpOnly, setFollowUpOnly] = useState(false);
-  const [student, setStudent] = useState('');
-  const matches = submission =>
-    (!week || submission.week === Number(week)) &&
-    (!status || submission.status === status) &&
-    (!followUpOnly || submission.flaggedForFollowUp) &&
-    (!student.trim() || `${submission.user?.name ?? ''} ${submission.user?.email ?? ''}`
-      .toLocaleLowerCase().includes(student.trim().toLocaleLowerCase()));
-  const visibleCount = submissions.filter(matches).length;
+const defaultReviewFilters = { week: '', status: '', flagged: '', grade: '', q: '' };
+
+function ReviewQueue({ submissions, total, page, pageSize, filters, onPageChange, onFiltersChange,
+  onSaved, onAutograde, instructorId, loading, focusQueue }) {
+  const [student, setStudent] = useState(filters.q);
+  const heading = useRef(null);
+  const focused = useRef(false);
+  const hasFilters = Object.values(filters).some(Boolean);
+  const changeFilter = (name, value) => onFiltersChange({ ...filters, [name]: value });
+  useEffect(() => {
+    if (!focusQueue) {
+      focused.current = false;
+      return;
+    }
+    if (loading || focused.current) return;
+    focused.current = true;
+    heading.current?.focus({ preventScroll: true });
+    heading.current?.scrollIntoView({ block: 'start' });
+  }, [focusQueue, loading]);
 
   return <section aria-labelledby="review-queue-heading">
-    <h3 id="review-queue-heading">Student projects to review</h3>
+    <h3 id="review-queue-heading" tabIndex={-1} ref={heading}>Student projects to review</h3>
     <div className="review-queue-filters">
-      <label>Find a student
-        <input type="search" value={student} onChange={event => setStudent(event.target.value)} placeholder="Name or email" />
-      </label>
-      <label>Review week
-        <select value={week} onChange={event => setWeek(event.target.value)}>
+      <form onSubmit={event => { event.preventDefault(); changeFilter('q', student.trim()); }}>
+        <label>Find a student
+          <input type="search" maxLength={100} value={student} disabled={loading}
+            onChange={event => setStudent(event.target.value)} placeholder="Name or email" />
+        </label>
+        <button type="submit" className="outline" disabled={loading}>Search projects</button>
+      </form>
+      <label><span id="review-week-label">Review week</span>
+        <select aria-labelledby="review-week-label" value={filters.week} disabled={loading}
+          onChange={event => changeFilter('week', event.target.value)}>
           <option value="">All weeks</option>
           {curriculum.map(([title], index) =>
             <option key={title} value={index + 1}>Week {index + 1} · {title}</option>
           )}
         </select>
       </label>
-      <label>Review status
-        <select value={status} onChange={event => setStatus(event.target.value)}>
+      <label><span id="review-status-label">Review status</span>
+        <select aria-labelledby="review-status-label" value={filters.status} disabled={loading}
+          onChange={event => changeFilter('status', event.target.value)}>
           <option value="">All statuses</option>
           <option value="submitted">Pending review</option>
           <option value="reviewed">Reviewed</option>
         </select>
       </label>
+      <label><span id="review-grade-label">GitHub grading</span>
+        <select aria-labelledby="review-grade-label" value={filters.grade} disabled={loading}
+          onChange={event => changeFilter('grade', event.target.value)}>
+          <option value="">All grading results</option>
+          <option value="passed">Checks passed</option>
+          <option value="failed">Checks failed</option>
+          <option value="waiting">Waiting for checks</option>
+          <option value="incomplete">Checks did not finish</option>
+          <option value="ungraded">No grade available</option>
+        </select>
+      </label>
       <label className="check">
-        <input type="checkbox" checked={followUpOnly} onChange={event => setFollowUpOnly(event.target.checked)} />
+        <input type="checkbox" checked={Boolean(filters.flagged)} disabled={loading}
+          onChange={event => changeFilter('flagged', event.target.checked ? 'true' : '')} />
         Follow-up flagged only
       </label>
+      <button type="button" className="outline" disabled={loading} onClick={() => onPageChange(page)}>
+        Refresh review queue
+      </button>
+      {hasFilters && <button type="button" className="outline" disabled={loading} onClick={() => {
+        setStudent('');
+        onFiltersChange(defaultReviewFilters);
+      }}>Clear review filters</button>}
     </div>
     <p className="mini" role="status">
-      {submissions.length === 0 ? 'No submissions yet.' :
-        visibleCount === 0 ? 'No submissions match these filters.' :
-          `Showing ${visibleCount} of ${submissions.length} submissions in this queue.`}
+      {loading ? 'Loading submissions…' :
+        submissions.length === 0 ? (hasFilters ? 'No submissions match these filters.' : 'No submissions yet.') :
+          total === 1 ? 'Showing 1 submission.' :
+            `Showing ${((page - 1) * pageSize) + 1}–${Math.min(page * pageSize, total)} of ${total} submissions.`}
     </p>
     {total > 0 && <div className="account-top">
-      <p className="mini">Showing {((page - 1) * pageSize) + 1}–{Math.min(page * pageSize, total)} of {total} submissions. Follow-up flags appear first, then pending reviews.</p>
+      <p className="mini">Follow-up flags appear first, then pending reviews.</p>
       <div className="actions">
-        <button type="button" className="outline" disabled={page <= 1} onClick={() => onPageChange(page - 1)}>Previous page</button>
-        <button type="button" className="outline" disabled={page * pageSize >= total} onClick={() => onPageChange(page + 1)}>Next page</button>
+        <button type="button" className="outline" disabled={loading || page <= 1} onClick={() => onPageChange(page - 1)}>Previous page</button>
+        <button type="button" className="outline" disabled={loading || page * pageSize >= total} onClick={() => onPageChange(page + 1)}>Next page</button>
       </div>
     </div>}
     {submissions.map(submission =>
-      <div key={submission._id} hidden={!matches(submission)}>
-        <SubmissionReview submission={submission} onSaved={onSaved} instructorId={instructorId}/>
-      </div>
+      <SubmissionReview key={submission._id} submission={submission} onSaved={onSaved}
+        onAutograde={onAutograde} instructorId={instructorId} queueLink/>
     )}
   </section>;
 }
@@ -1021,7 +1062,7 @@ function writeFeedbackDraft(instructorId, submissionId, text, expected) {
   }
 }
 
-function SubmissionReview({submission, onSaved, instructorId}) {
+function SubmissionReview({ submission, onSaved, onSaveAndOpenNext, onAutograde, instructorId, queueLink = false }) {
   const [draft, setDraft] = useState(() => {
     const saved = readFeedbackDrafts(instructorId)[submission._id];
     if (typeof saved === 'string') return { text: saved, version: 0 };
@@ -1042,6 +1083,8 @@ function SubmissionReview({submission, onSaved, instructorId}) {
   const feedbackField = useRef(null);
   const outlineOnly = isCapstone && feedback.trim() && feedback.split(/\r?\n/)
     .every(line => !line.trim() || capstoneFeedbackHeadings.includes(line.trim()));
+  const canSave = !saving && !conflict && Boolean(feedback.trim()) && !outlineOnly &&
+    (!reviewed || feedback.trim() !== published.feedback);
   const feedbackId = 'feedback-' + submission._id;
   const feedbackCountId = feedbackId + '-count';
   const [flaggedForFollowUp, setFlaggedForFollowUp] = useState(Boolean(submission.flaggedForFollowUp));
@@ -1056,7 +1099,8 @@ function SubmissionReview({submission, onSaved, instructorId}) {
 
   async function save(event) {
     event.preventDefault();
-    if (saving || conflict || !feedback.trim() || outlineOnly) return;
+    if (!canSave) return;
+    const openNext = event.nativeEvent.submitter?.value === 'next' && onSaveAndOpenNext;
     setSaving(true);
     setNotice('');
     try {
@@ -1068,6 +1112,10 @@ function SubmissionReview({submission, onSaved, instructorId}) {
       setKnownFeedback(saved);
       setDraft(null);
       setNotice('Feedback saved.');
+      if (openNext) {
+        openNext();
+        return;
+      }
       try {
         await onSaved();
       } catch {
@@ -1116,12 +1164,14 @@ function SubmissionReview({submission, onSaved, instructorId}) {
   return <article className="weekrow">
     <div>
       <b>{submission.user?.name ?? 'Student account unavailable'}</b>
+      {queueLink && <p><a href={'#instructor-review/' + submission._id + '/queue'}>Open submission review</a></p>}
       {submission.user?.email && <p>{submission.user.email}</p>}
       <p>Week {submission.week} ? {reviewed ? 'Reviewed' : 'Pending review'}</p>
       {flaggedForFollowUp && <p className="notice" role="status">Flagged for follow-up. Student notes are collapsed until reviewed.</p>}
       {projectUrl
         ? <p><a href={projectUrl.href} target="_blank" rel="noopener noreferrer">Open student project on {projectUrl.hostname}</a> <span className="mini">External site; review before opening.</span></p>
         : <p className="error">This saved project link is invalid or unsafe. Ask the student to submit a valid HTTPS link.</p>}
+      <ProjectAutograde submission={submission} api={api} onResult={onAutograde}/>
       {submission.notes && (flaggedForFollowUp
         ? <details><summary>Review student notes</summary><p>{submission.notes}</p></details>
         : <p>{submission.notes}</p>)}
@@ -1165,15 +1215,24 @@ function SubmissionReview({submission, onSaved, instructorId}) {
         </div>
       </section>}
       {outlineOnly && <p className="mini">Add your comments to the outline before saving.</p>}
-      <button disabled={saving || conflict || !feedback.trim() || outlineOnly || (reviewed && feedback.trim() === published.feedback)}>{saving ? 'Saving?' : reviewed ? 'Update feedback' : 'Save review'}</button>
+      <div className="actions">
+        <button type="submit" disabled={!canSave}>{saving ? 'Saving…' : reviewed ? 'Update feedback' : 'Save review'}</button>
+        {onSaveAndOpenNext && <button type="submit" value="next" className="outline" disabled={!canSave}>
+          Save and open next
+        </button>}
+      </div>
       {notice && <p role="status">{notice}</p>}
     </form>
   </article>;
 }
-function InstructorSubmissionPage({ submissionId, instructorId }) {
+function InstructorSubmissionPage({ submissionId, instructorId, fromQueue, queueSubmissionIds }) {
   const [submission, setSubmission] = useState(null);
   const [error, setError] = useState('');
   const heading = useRef(null);
+  const queueIndex = queueSubmissionIds?.indexOf(submissionId) ?? -1;
+  const previousId = queueIndex > 0 ? queueSubmissionIds[queueIndex - 1] : null;
+  const nextId = queueIndex >= 0 ? queueSubmissionIds[queueIndex + 1] : null;
+  const nextReview = nextId ? '#instructor-review/' + nextId + '/queue' : null;
   const load = useCallback(async (signal) => {
     const result = await api('/instructor/submissions/' + submissionId, { signal });
     if (!signal?.aborted) setSubmission(result);
@@ -1189,11 +1248,21 @@ function InstructorSubmissionPage({ submissionId, instructorId }) {
   }, [load]);
 
   return <main className="wrap lesson-page">
-    <nav aria-label="Instructor navigation"><a href="#instructor-progress">Back to student progress</a></nav>
+    <nav className="actions" aria-label="Instructor navigation">
+      {fromQueue ? <a href="#review-queue-heading">Back to review queue</a> :
+        <a href="#instructor-progress">Back to student progress</a>}
+      {previousId && <a href={'#instructor-review/' + previousId + '/queue'}>Previous submission</a>}
+      {nextReview && <a href={nextReview}>Next submission</a>}
+    </nav>
     <section className="panel lesson-article">
       <h1 ref={heading} tabIndex={-1}>Submission review</h1>
       {error ? <p role="alert">{error}</p> : submission
-        ? <SubmissionReview submission={submission} onSaved={load} instructorId={instructorId}/>
+        ? <SubmissionReview submission={submission} onSaved={load} instructorId={instructorId}
+          onSaveAndOpenNext={nextReview ? () => {
+            if (window.location.hash === '#instructor-review/' + submissionId + '/queue') {
+              window.location.hash = nextReview;
+            }
+          } : undefined}/>
         : <p role="status">Loading submission…</p>}
     </section>
   </main>;
@@ -1286,7 +1355,87 @@ function LessonEditor() {
   </section>;
 }
 
-function Instructor({ rosterView, focusRoster, instructorId }){const [stats,setStats]=useState(null),[submissions,setSubmissions]=useState([]),[submissionTotal,setSubmissionTotal]=useState(0),[submissionPage,setSubmissionPage]=useState(1),[cohortName,setCohortName]=useState(''),[startDate,setStartDate]=useState(''),[meetingUrl,setMeetingUrl]=useState(''),[message,setMessage]=useState('');async function load(page=submissionPage){const [s,sub]=await Promise.all([api('/instructor/stats'),api('/submissions?page='+page)]);setStats(s);setSubmissions(sub.submissions);setSubmissionTotal(sub.total);setSubmissionPage(sub.page)}useEffect(()=>{load(1).catch(e=>setMessage(e.message))},[]);async function changeSubmissionPage(page){try{await load(page)}catch(e){setMessage(e.message)}}async function createCohort(e){e.preventDefault();try{await api('/instructor/cohorts',{method:'POST',body:JSON.stringify({name:cohortName,startDate,meetingUrl})});setMessage('Cohort created with a maximum of 10 seats.');setCohortName('');setStartDate('');setMeetingUrl('');await load()}catch(e){setMessage(e.message)}}return <section className="section"><div className="eyebrow">INSTRUCTOR PORTAL</div><h2>Instructor dashboard</h2><div className="actions"><a className="button outline" href="#cohort-launch">Cohort 1 launch checklist and applications</a><a className="button outline" href="#cohort-follow-ups">Due follow-ups{stats?.dueFollowUps !== undefined && ` (${stats.dueFollowUps})`}</a></div><div className="stats">{[['Students',stats?.students],['Mentored students',stats?.mentored],['Pending reviews',stats?.submissions],['Cohorts',stats?.cohorts]].map(([k,v])=><div className="stat" key={k}><strong>{v??'—'}</strong><span>{k}</span></div>)}</div><div className="split"><LessonEditor/><div className="panel"><h3>Schedule a live cohort</h3><p>Wednesday workshop (90 minutes) and Friday office hours (60 minutes) · 10 seats</p><form onSubmit={createCohort}><label>Cohort name<input required value={cohortName} onChange={e=>setCohortName(e.target.value)} placeholder="January MERN Cohort"/></label><label>Start date<input type="date" required value={startDate} onChange={e=>setStartDate(e.target.value)}/></label><label>Meeting link (optional)<input type="url" value={meetingUrl} onChange={e=>setMeetingUrl(e.target.value)} placeholder="https://zoom.us/j/..."/></label><button>Create cohort</button></form><p className="mini">Set specific meeting times and invite students separately. Meetings are hosted by your chosen video provider.</p></div></div><p><a href="#cohort-schedule">Weekly cohort schedule</a> · <a href="#lesson/week-1-lab">Week 1 lab and rubric</a></p><CertificateMailingQueue api={api}/><InstructorStudentProgress rosterView={rosterView} focusRoster={focusRoster}/><ReviewQueue submissions={submissions} total={submissionTotal} page={submissionPage} pageSize={100} onPageChange={changeSubmissionPage} onSaved={load} instructorId={instructorId}/>{message&&<p className="notice" role="status">{message}</p>}</section>}
+function Instructor({ rosterView, focusRoster, reviewQueueView, focusQueue, instructorId }) {
+  const [stats, setStats] = useState(null);
+  const [queue, setQueue] = useState(() => {
+    const previous = reviewQueueView.current?.instructorId === instructorId ? reviewQueueView.current : null;
+    return {
+      submissions: [], total: 0, pageSize: 100,
+      page: previous?.page ?? 1, filters: previous?.filters ?? defaultReviewFilters,
+    };
+  });
+  const [loading, setLoading] = useState(true);
+  const [cohortName, setCohortName] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [meetingUrl, setMeetingUrl] = useState('');
+  const [message, setMessage] = useState('');
+  const request = useRef({ page: queue.page, filters: queue.filters });
+
+  async function load(page = request.current.page, filters = request.current.filters) {
+    const current = { page, filters };
+    request.current = current;
+    setLoading(true);
+    try {
+      const query = new URLSearchParams({ page, ...filters });
+      const [summary, submissions] = await Promise.all([
+        api('/instructor/stats'),
+        api('/submissions?' + query),
+      ]);
+      if (request.current !== current) return;
+      const lastPage = Math.max(1, Math.ceil(submissions.total / submissions.pageSize));
+      if (page > lastPage) return await load(lastPage, filters);
+      setStats(summary);
+      setQueue({ ...submissions, filters });
+      reviewQueueView.current = { instructorId, page, filters, submissionIds: submissions.submissions.map(item => item._id) };
+    } catch (error) {
+      if (request.current !== current) return;
+      request.current = { page: queue.page, filters: queue.filters };
+      setLoading(false);
+      throw error;
+    } finally {
+      if (request.current === current) setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    load().catch(error => setMessage(error.message));
+    return () => { request.current = { ...request.current }; };
+  }, []);
+
+  function changeQueue(page, filters) {
+    setMessage('');
+    load(page, filters).catch(error => setMessage(error.message));
+  }
+
+  function saveQueueAutograde(id, autograde) {
+    const current = queue.submissions.find(item => item._id === id);
+    setQueue(previous => ({
+      ...previous,
+      submissions: previous.submissions.map(item => item._id === id ? { ...item, autograde } : item),
+    }));
+    if (loading || (request.current.filters.grade && current && current.autograde?.status !== autograde.status)) {
+      load().catch(error => setMessage(error.message));
+    }
+  }
+
+  async function createCohort(event) {
+    event.preventDefault();
+    try {
+      await api('/instructor/cohorts', {
+        method: 'POST',
+        body: JSON.stringify({ name: cohortName, startDate, meetingUrl }),
+      });
+      setMessage('Cohort created with a maximum of 10 seats.');
+      setCohortName('');
+      setStartDate('');
+      setMeetingUrl('');
+      await load();
+    } catch (error) {
+      setMessage(error.message);
+    }
+  }
+
+  return <section className="section"><div className="eyebrow">INSTRUCTOR PORTAL</div><h2>Instructor dashboard</h2><div className="actions"><a className="button outline" href="#cohort-launch">Cohort 1 launch checklist and applications</a><a className="button outline" href="#cohort-follow-ups">Due follow-ups{stats?.dueFollowUps !== undefined && ` (${stats.dueFollowUps})`}</a></div><div className="stats">{[['Students',stats?.students],['Mentored students',stats?.mentored],['Pending reviews',stats?.submissions],['Cohorts',stats?.cohorts]].map(([k,v])=><div className="stat" key={k}><strong>{v??'—'}</strong><span>{k}</span></div>)}</div><div className="split"><LessonEditor/><div className="panel"><h3>Schedule a live cohort</h3><p>Wednesday workshop (90 minutes) and Friday office hours (60 minutes) · 10 seats</p><form onSubmit={createCohort}><label>Cohort name<input required value={cohortName} onChange={e=>setCohortName(e.target.value)} placeholder="January MERN Cohort"/></label><label>Start date<input type="date" required value={startDate} onChange={e=>setStartDate(e.target.value)}/></label><label>Meeting link (optional)<input type="url" value={meetingUrl} onChange={e=>setMeetingUrl(e.target.value)} placeholder="https://zoom.us/j/..."/></label><button>Create cohort</button></form><p className="mini">Set specific meeting times and invite students separately. Meetings are hosted by your chosen video provider.</p></div></div><p><a href="#cohort-schedule">Weekly cohort schedule</a> · <a href="#lesson/week-1-lab">Week 1 lab and rubric</a></p><CertificateMailingQueue api={api}/><InstructorStudentProgress rosterView={rosterView} focusRoster={focusRoster}/><ReviewQueue {...queue} loading={loading} focusQueue={focusQueue} onPageChange={changeQueue} onFiltersChange={filters => changeQueue(1, filters)} onSaved={load} onAutograde={saveQueueAutograde} instructorId={instructorId}/>{message&&<p className="notice" role="status">{message}</p>}</section>}
 function AcademyHeader({ user }) {
   const headerRef = React.useRef(null);
 
@@ -1401,14 +1550,14 @@ function LessonPage({ lessonId, user, checkingAccount, onLogin }) {
   </main>;
 }
 
-function App(){const rosterView=useRef(null);const [verifiedEmail,setVerifiedEmail]=useState("");const [hash,setHash]=useState(window.location.hash);useEffect(()=>{const update=()=>setHash(window.location.hash);window.addEventListener('hashchange',update);return()=>window.removeEventListener('hashchange',update)},[]);useEffect(() => {
+function App(){const rosterView=useRef(null);const reviewQueueView=useRef(null);const [verifiedEmail,setVerifiedEmail]=useState("");const [hash,setHash]=useState(window.location.hash);useEffect(()=>{const update=()=>setHash(window.location.hash);window.addEventListener('hashchange',update);return()=>window.removeEventListener('hashchange',update)},[]);useEffect(() => {
   if (hash === '#account' || hash === '#pricing' || hash === '#top' || hash === '#starter-path') {
     const destination = document.getElementById(hash.slice(1));
     destination?.scrollIntoView();
     if (hash === '#starter-path') destination?.focus({ preventScroll: true });
   }
 }, [hash]);
-const [user,setUser]=useState(null),[loading,setLoading]=useState(true),[notice,setNotice]=useState('');useEffect(()=>{api('/auth/me').then(r=>setUser(r.user)).catch(()=>{}).finally(()=>setLoading(false))},[]);async function checkout(plan){if(!user){document.getElementById('account')?.scrollIntoView({behavior:'smooth'});setNotice('Create an account or sign in before enrolling.');return}try{const r=await api('/payments/checkout',{method:'POST',body:JSON.stringify({plan})});if(r.url&&new URL(r.url).protocol==='https:')window.location.assign(r.url)}catch(e){setNotice(e.message)}}async function logout(){await api('/auth/logout',{method:'POST'});rosterView.current=null;try{sessionStorage.removeItem(projectDraftKey(user.id));sessionStorage.removeItem(feedbackDraftKey(user.id))}catch{}setUser(null)}const lessonRoute = /^#lesson\/([a-z0-9-]+)$/.exec(hash);
+const [user,setUser]=useState(null),[loading,setLoading]=useState(true),[notice,setNotice]=useState('');useEffect(()=>{api('/auth/me').then(r=>setUser(r.user)).catch(()=>{}).finally(()=>setLoading(false))},[]);async function checkout(plan){if(!user){document.getElementById('account')?.scrollIntoView({behavior:'smooth'});setNotice('Create an account or sign in before enrolling.');return}try{const r=await api('/payments/checkout',{method:'POST',body:JSON.stringify({plan})});if(r.url&&new URL(r.url).protocol==='https:')window.location.assign(r.url)}catch(e){setNotice(e.message)}}async function logout(){await api('/auth/logout',{method:'POST'});rosterView.current=null;reviewQueueView.current=null;try{sessionStorage.removeItem(projectDraftKey(user.id));sessionStorage.removeItem(feedbackDraftKey(user.id))}catch{}setUser(null)}const lessonRoute = /^#lesson\/([a-z0-9-]+)$/.exec(hash);
 if (hash === '#cohort-schedule') return <CohortSchedulePage/>;
 if (hash === '#enroll') return <CohortEnrollment api={api}/>;
 if (hash.startsWith('#verify-email/')) {
@@ -1423,6 +1572,7 @@ if (hash === '#forgot-password' || hash.startsWith('#reset-password/')) {
   return <PasswordRecovery key={hash} token={token} ready={!loading} onReset={() => {
     return api('/auth/me').then(result => setUser(result.user)).catch(() => {
       rosterView.current = null;
+      reviewQueueView.current = null;
       if (user) {
         try {
           sessionStorage.removeItem(projectDraftKey(user.id));
@@ -1433,10 +1583,12 @@ if (hash === '#forgot-password' || hash.startsWith('#reset-password/')) {
     });
   }}/>;
 }
-const reviewRoute = /^#instructor-review\/([a-f0-9]{24})$/i.exec(hash);
+const reviewRoute = /^#instructor-review\/([a-f0-9]{24})(\/queue)?$/i.exec(hash);
 if (hash === '#cohort-launch' || hash === '#cohort-follow-ups' || reviewRoute) {
   if (user?.role === 'instructor') return reviewRoute
-    ? <InstructorSubmissionPage key={reviewRoute[1]} submissionId={reviewRoute[1]} instructorId={user.id}/>
+    ? <InstructorSubmissionPage key={hash} submissionId={reviewRoute[1]} instructorId={user.id} fromQueue={Boolean(reviewRoute[2])}
+      queueSubmissionIds={reviewRoute[2] && reviewQueueView.current?.instructorId === user.id
+        ? reviewQueueView.current.submissionIds : undefined}/>
     : <CohortLaunch user={user} api={api} dueOnly={hash === '#cohort-follow-ups'}/>;
   return <main className="wrap lesson-page">
     <a href="#account">Back to academy account</a>
@@ -1444,4 +1596,4 @@ if (hash === '#cohort-launch' || hash === '#cohort-follow-ups' || reviewRoute) {
   </main>;
 }
 if (lessonRoute) return <LessonPage lessonId={lessonRoute[1]} user={user} checkingAccount={loading} onLogin={setUser}/>;
-return <><AcademyHeader user={user}/><main id="top" tabIndex={-1}><CourseMenu/><div className="wrap"><StarterPath/><FreeLesson/><CssLesson/><JavaScriptLesson/><StarterReview/><StarterProject/><section className="section" id="pricing"><div className="eyebrow">ENROLLMENT</div><h2>Choose your path</h2><p><a href="#enroll">See the Cohort 1 enrollment page</a></p><div className="prices"><article className="price"><div className="eyebrow">TRY IT FIRST</div><h3>Web Development Starter</h3><strong>$0</strong><p>No account required for the free course.</p><ul><li>Hands-on HTML basics</li><li>Hints and retry-friendly quiz</li><li>Interactive CSS and JavaScript lessons</li><li>Downloadable mini-project</li></ul><a className="button outline" href="#starter-path">Start free</a></article><article className="price"><div className="eyebrow">STUDY ANYTIME</div><h3>MERN Self-Paced</h3><strong>$299</strong><p>One-time founding student price.</p><ul><li>Eight-week course roadmap</li><li>Published instructor lessons</li><li>Project submissions and progress</li><li>Student dashboard</li></ul><button onClick={()=>checkout('self')}>Enroll self-paced</button></article><article className="price featured"><div className="eyebrow">LIVE INSTRUCTION</div><h3>MERN Mentorship</h3><strong>$799</strong><p>One-time founding student price.</p><ul><li>Everything in Self-Paced</li><li>Wednesday build workshops (90 minutes)</li><li>Friday office hours (60 minutes)</li><li><a href="#cohort-schedule">View weekly cohort schedule</a></li><li>Maximum 10 students per class</li><li>Instructor project feedback</li></ul><button onClick={()=>checkout('mentored')}>Enroll with mentorship</button></article></div><p className="mini">Payments activate after the academy owner configures Stripe prices and webhook verification. No purchase occurs without checkout.</p>{notice&&<p className="notice" role="status">{notice}</p>}</section><section id="account" className="section"><div className="eyebrow">YOUR ACADEMY</div>{loading?<p>Checking your account…</p>:user?<><div className="account-top"><p>Signed in as <b>{user.email}</b></p><button className="outline" onClick={logout}>Sign out</button></div><SecurityActivity key={user.id + "-activity"} user={user} onUpdated={setUser}/><ChangePassword key={user.id} onUpdated={setUser}/><RevokeOtherSessions key={user.id + "-sessions"} onUpdated={setUser}/>{user.role==='instructor'?<Instructor instructorId={user.id} rosterView={rosterView} focusRoster={hash === '#instructor-progress'}/>:<Student user={user} hash={hash}/>}</>:<Auth verifiedEmail={verifiedEmail} onLogin={account=>{setVerifiedEmail("");setUser(account)}}/>}</section></div></main><footer>© {new Date().getFullYear()} Dice Jones Studio · Code Academy · Learn. Build. Launch.</footer></>};createRoot(document.getElementById('root')).render(<App/>);
+return <><AcademyHeader user={user}/><main id="top" tabIndex={-1}><CourseMenu/><div className="wrap"><StarterPath/><FreeLesson/><CssLesson/><JavaScriptLesson/><StarterReview/><StarterProject/><section className="section" id="pricing"><div className="eyebrow">ENROLLMENT</div><h2>Choose your path</h2><p><a href="#enroll">See the Cohort 1 enrollment page</a></p><div className="prices"><article className="price"><div className="eyebrow">TRY IT FIRST</div><h3>Web Development Starter</h3><strong>$0</strong><p>No account required for the free course.</p><ul><li>Hands-on HTML basics</li><li>Hints and retry-friendly quiz</li><li>Interactive CSS and JavaScript lessons</li><li>Downloadable mini-project</li></ul><a className="button outline" href="#starter-path">Start free</a></article><article className="price"><div className="eyebrow">STUDY ANYTIME</div><h3>MERN Self-Paced</h3><strong>$299</strong><p>One-time founding student price.</p><ul><li>Eight-week course roadmap</li><li>Published instructor lessons</li><li>Project submissions and progress</li><li>Student dashboard</li></ul><button onClick={()=>checkout('self')}>Enroll self-paced</button></article><article className="price featured"><div className="eyebrow">LIVE INSTRUCTION</div><h3>MERN Mentorship</h3><strong>$799</strong><p>One-time founding student price.</p><ul><li>Everything in Self-Paced</li><li>Wednesday build workshops (90 minutes)</li><li>Friday office hours (60 minutes)</li><li><a href="#cohort-schedule">View weekly cohort schedule</a></li><li>Maximum 10 students per class</li><li>Instructor project feedback</li></ul><button onClick={()=>checkout('mentored')}>Enroll with mentorship</button></article></div><p className="mini">Payments activate after the academy owner configures Stripe prices and webhook verification. No purchase occurs without checkout.</p>{notice&&<p className="notice" role="status">{notice}</p>}</section><section id="account" className="section"><div className="eyebrow">YOUR ACADEMY</div>{loading?<p>Checking your account…</p>:user?<><div className="account-top"><p>Signed in as <b>{user.email}</b></p><button className="outline" onClick={logout}>Sign out</button></div><SecurityActivity key={user.id + "-activity"} user={user} onUpdated={setUser}/><ChangePassword key={user.id} onUpdated={setUser}/><RevokeOtherSessions key={user.id + "-sessions"} onUpdated={setUser}/>{user.role==='instructor'?<Instructor key={user.id} instructorId={user.id} rosterView={rosterView} reviewQueueView={reviewQueueView} focusQueue={hash === '#review-queue-heading'} focusRoster={hash === '#instructor-progress'}/>:<Student user={user} hash={hash}/>}</>:<Auth verifiedEmail={verifiedEmail} onLogin={account=>{setVerifiedEmail("");setUser(account)}}/>}</section></div></main><footer>© {new Date().getFullYear()} Dice Jones Studio · Code Academy · Learn. Build. Launch.</footer></>};createRoot(document.getElementById('root')).render(<App/>);

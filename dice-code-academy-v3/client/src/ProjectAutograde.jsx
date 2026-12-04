@@ -1,0 +1,112 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { githubPullRequest } from './githubPullRequest.js';
+
+const messages = {
+  inaccessible: 'GitHub could not open the pull request. Check that the link is correct and the repository is public.',
+  missing: 'No grading run for this commit yet. Use the weekly starter’s Autograde Submission workflow and open a pull request to main.',
+  pending: 'GitHub checks are still running or waiting to start.',
+  passed: 'GitHub checks passed.',
+  failed: 'GitHub checks failed. Open the run for details, push a fix, then check again.',
+  incomplete: 'GitHub did not complete the grading run. Open the run for details.',
+};
+const retryDelays = [15_000, 30_000, 60_000, 120_000, 180_000];
+
+const roadmapLabels = {
+  inaccessible: 'Pull request unavailable',
+  missing: 'Waiting for a grading run',
+  pending: 'Checks running',
+  passed: 'Checks passed',
+  failed: 'Checks failed',
+  incomplete: 'Checks did not finish',
+};
+
+export function RoadmapAutograde({ submission }) {
+  if (!githubPullRequest(submission.url)) return null;
+  const label = roadmapLabels[submission.autograde?.status] ?? 'Result not checked yet';
+  return <p className="mini">
+    <a href={'#submission-' + submission._id}>GitHub grading: {label}</a>
+  </p>;
+}
+
+export default function ProjectAutograde({ submission, api, automatically = false, onResult }) {
+  const eligible = Boolean(githubPullRequest(submission.url));
+  const [result, setResult] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const started = useRef(false);
+  const retries = useRef(0);
+  const inFlight = useRef(false);
+  const check = useCallback(async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const grade = await api('/submissions/' + submission._id + '/autograde', { method: 'POST' });
+      setResult(grade);
+      onResult?.(submission._id, grade);
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }, [api, onResult, submission._id]);
+
+  useEffect(() => {
+    if (!automatically || !eligible || started.current) return;
+    started.current = true;
+    check();
+  }, [automatically, check, eligible]);
+
+  const waiting = result?.status === 'pending' || result?.status === 'missing';
+  const retryDelay = retryDelays[retries.current];
+  const willRetry = eligible && waiting && !busy && !error && retryDelay !== undefined;
+
+  useEffect(() => {
+    if (!willRetry) return;
+    const timer = window.setTimeout(() => {
+      retries.current += 1;
+      check();
+    }, retryDelay);
+    return () => window.clearTimeout(timer);
+  }, [willRetry, retryDelay, result, check]);
+
+  if (!eligible) return <p className="mini">Submit a public GitHub pull request to see automated checks.</p>;
+  const grade = onResult ? submission.autograde : result ?? submission.autograde;
+
+  return <div>
+    <p role="status" className="mini">
+      {busy ? 'Checking GitHub…' : messages[grade?.status] ?? 'GitHub checks have not been retrieved yet.'}
+      {!busy && grade?.sha && ' Commit ' + grade.sha.slice(0, 7) + '.'}
+      {willRetry && ' This page will check again automatically.'}
+    </p>
+    {grade?.status === 'failed' && (grade.failedJob || grade.failedStep) && <ul className="mini">
+      {grade.failedJob && <li><strong>Failed job</strong> {grade.failedJob}</li>}
+      {grade.failedStep && <li><strong>Failed step</strong> {grade.failedStep}</li>}
+    </ul>}
+    {error && <p role="alert" className="error">{error}</p>}
+    <div className="actions">
+      <button type="button" className="outline" disabled={busy} onClick={() => {
+        retries.current = 0;
+        check();
+      }}>
+        {grade ? 'Refresh GitHub result' : 'Check GitHub result'}
+      </button>
+      {grade?.runUrl && <a href={grade.runUrl} target="_blank" rel="noreferrer">View grading run</a>}
+    </div>
+    {grade?.attempts?.length > 1 && <details className="lesson-content">
+      <summary>Recent grading attempts</summary>
+      <ol>
+        {grade.attempts.map(attempt => {
+          const label = roadmapLabels[attempt.status] +
+            (attempt.sha ? ' · ' + attempt.sha.slice(0, 7) : '') +
+            (attempt.runAttempt ? ' · Attempt ' + attempt.runAttempt : '');
+          return <li key={JSON.stringify([attempt.runUrl, attempt.runAttempt, attempt.sha, attempt.status])}>
+            {attempt.runUrl ? <a href={attempt.runUrl} target="_blank" rel="noreferrer">{label}</a> : label}
+          </li>;
+        })}
+      </ol>
+    </details>}
+  </div>;
+}

@@ -11,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { build, preview } from 'vite';
 import { taskFlowLabs } from '../src/taskFlowLabs.js';
+import { autogradeUpdate } from '../../server/src/project-autograde.js';
 
 const mongoose = createRequire(new URL('../../server/package.json', import.meta.url))('mongoose');
 const Stripe = createRequire(new URL('../../server/package.json', import.meta.url))('stripe');
@@ -42,6 +43,7 @@ try {
   await mkdir(dbPath);
   const mongo = start(process.env.ACADEMY_MONGOD || 'mongod', [
     '--dbpath', dbPath, '--bind_ip', '127.0.0.1', '--port', String(mongoPort),
+    '--wiredTigerCacheSizeGB', '0.25',
   ]);
   const mongoUri = 'mongodb://127.0.0.1:' + mongoPort + '/capstone_test';
   try {
@@ -87,7 +89,7 @@ try {
   const url = 'http://127.0.0.1:' + frontend.httpServer.address().port;
   browser = await chromium.launch({
     channel: process.env.ACADEMY_BROWSER_CHANNEL || 'chrome',
-    args: ['--no-proxy-server'],
+    args: ['--no-proxy-server', '--disable-gpu', '--renderer-process-limit=2'],
   });
 
   async function register(name, viewport) {
@@ -109,7 +111,7 @@ try {
       await page.getByLabel('Your name').fill(name);
       await page.getByLabel('Email', { exact: true }).fill(credentials.email);
       await page.getByLabel('Password', { exact: true }).fill(credentials.password);
-      await page.getByRole('button', { name: 'Create account', exact: true }).click();
+      await page.getByRole('button', { name: 'Create account', exact: true }).press('Enter');
       await page.getByText('Check your email for a verification link.', { exact: false }).waitFor();
       assert(await page.getByRole('button', { name: /^Resend available in \d+s$/ }).isDisabled());
     } else {
@@ -180,7 +182,7 @@ try {
 
   const student = await register('Student', { width: 390, height: 844 });
   const instructor = await register('Instructor', { width: 1280, height: 900 });
-  await register('Mentored', { width: 390, height: 844 });
+  const mentored = await register('Mentored', { width: 390, height: 844 });
   const free = await register('Free', { width: 390, height: 844 });
   const downloadPath = '/api/lessons/week-8/starter';
   const checklistPath = '/api/progress/week-8/checklist';
@@ -368,6 +370,13 @@ try {
   assert.equal(await resources.getByRole('link', { name: 'Open capstone submission form' }).count(), 0);
   const pendingLink = resources.getByRole('link', { name: 'View capstone submission' });
   const submissionHash = await pendingLink.getAttribute('href');
+  const gradePath = '/api/submissions/' + submissionHash.slice('#submission-'.length) + '/autograde';
+  assert.equal((await mutate(mentored, 'POST', gradePath)).status(), 404);
+  const externalGrade = await mutate(student, 'POST', gradePath);
+  assert.equal(externalGrade.status(), 200);
+  assert.equal((await externalGrade.json()).status, 'unsupported');
+  const savedGrade = (await (await student.request.get(url + '/api/submissions')).json())[0].autograde;
+  assert.equal(savedGrade.status, 'unsupported');
   await pendingLink.click();
   await student.waitForFunction(id => document.activeElement?.id === id, submissionHash.slice(1));
 
@@ -785,24 +794,336 @@ try {
   ]);
   assert.equal(certificateDownload.suggestedFilename(), 'dice-jones-code-academy-certificate.png');
   assert.equal((await readFile(await certificateDownload.path())).subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  await certificate.getByText('No mailing request on file.', { exact: true }).waitFor();
   await certificate.getByRole('button', { name: 'Enter mailing address' }).click();
   await certificate.getByLabel('Street address or PO box').fill('101 Test Avenue');
+  await certificate.getByLabel('Apartment, suite, or unit (optional)', { exact: true }).fill('Suite 2');
   await certificate.getByLabel('City or town').fill('Example City');
   await certificate.getByLabel('Country').fill('United States');
   await certificate.getByRole('button', { name: 'Save mailing address' }).click();
   await certificate.getByText('Mailing address saved.', { exact: true }).waitFor();
+  await certificate.getByText('Mailing request pending.', { exact: true }).waitFor();
+  assert.equal(await certificate.getByLabel('Street address or PO box').count(), 0);
   const ownAddress = await student.request.get(url + mailingPath);
   assert.equal(ownAddress.headers()['cache-control'], 'private, no-store');
   assert.equal((await ownAddress.json()).address.line1, '101 Test Avenue');
   await instructor.getByRole('button', { name: 'View mailing requests' }).click();
   await instructor.getByText('101 Test Avenue', { exact: false }).waitFor();
+  const mailingSearch = instructor.getByRole('search', { name: 'Certificate mailing requests' });
+  await mailingSearch.getByRole('searchbox').fill('.*');
+  await mailingSearch.getByRole('button', { name: 'Search requests' }).click();
+  await instructor.getByText('No requests match your search in this tab.', { exact: true }).waitFor();
+  await instructor.getByRole('button', { name: 'Pending (0)', exact: true }).waitFor();
+  await mailingSearch.getByRole('searchbox').fill('STUDENT@EXAMPLE.TEST');
+  await mailingSearch.getByRole('button', { name: 'Search requests' }).click();
+  await instructor.getByText('101 Test Avenue', { exact: false }).waitFor();
+  await instructor.getByRole('button', { name: 'Mailed (0)', exact: true }).click();
+  await instructor.getByText('No requests match your search in this tab.', { exact: true }).waitFor();
+  await instructor.getByRole('button', { name: 'Pending (1)', exact: true }).click();
+  await instructor.getByText('101 Test Avenue', { exact: false }).waitFor();
+  await mailingSearch.getByRole('button', { name: 'Clear search' }).click();
+  await mailingSearch.getByRole('button', { name: 'Clear search' }).waitFor({ state: 'hidden' });
+  const labelFixtures = await users.insertMany(Array.from({ length: 31 }, (_, index) => ({
+    name: 'Mailing queue fixture',
+    email: 'mailing-fixture-' + index + '@example.test',
+    role: 'student',
+    certificateMailingAddress: { recipient: 'Pagination Recipient', line1: 'Example address' },
+  })));
+  const query = mailingQueue + '?search=Pagination%20Recipient';
+  const firstLabelPage = await (await instructor.request.get(url + query)).json();
+  assert.equal(firstLabelPage.requests.length, 30);
+  assert.deepEqual(firstLabelPage.counts, { pending: 31, mailed: 0 });
+  assert.ok(firstLabelPage.next);
+  const lastLabelPage = await (await instructor.request.get(url + query + '&after=' + firstLabelPage.next)).json();
+  assert.equal(lastLabelPage.requests.length, 1);
+  assert.deepEqual(lastLabelPage.counts, firstLabelPage.counts);
+  assert.equal(lastLabelPage.next, null);
+  assert.ok(!firstLabelPage.requests.some(item => item._id === lastLabelPage.requests[0]._id));
+  await users.deleteMany({ _id: { $in: Object.values(labelFixtures.insertedIds) } });
+  const copiedLabels = [];
+  await instructor.exposeFunction('captureMailingLabel', label => {
+    copiedLabels.push(label);
+    if (copiedLabels.length > 1) throw new Error('Clipboard denied');
+  });
+  await instructor.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, 'writeText', { value: window.captureMailingLabel });
+  });
+  await instructor.getByRole('button', { name: 'Copy for mailing label' }).click();
+  await instructor.getByText('Mailing address copied.', { exact: true }).waitFor();
+  assert.deepEqual(copiedLabels, [[graduate.name, '101 Test Avenue', 'Suite 2', 'Example City', 'United States'].join('\n')]);
+  await instructor.getByRole('button', { name: 'Copy for mailing label' }).click();
+  await instructor.getByText('Clipboard access is unavailable. Select the address and copy it manually.').waitFor();
   assert.equal((await recovery.request.get(url + mailingPath)).status(), 403);
   const profile = await (await student.request.get(url + '/api/auth/me')).json();
   assert.equal(profile.user.certificateMailingAddress, undefined);
-  await certificate.getByRole('button', { name: 'Remove mailing request' }).click();
+  // Simulate an address saved before requests had a version.
+  await users.updateOne({ _id: graduate._id }, { $unset: { certificateMailingVersion: 1 } });
+  const initialRequest = (await (await instructor.request.get(url + mailingQueue)).json()).requests[0];
+  assert.equal(initialRequest.certificateMailingVersion, undefined);
+  const markPath = mailingQueue + '/' + initialRequest._id;
+  assert.equal((await mutate(student, 'PATCH', markPath, { version: null })).status(), 403);
+  assert.equal((await mutate(instructor, 'PATCH', markPath, { version: null })).status(), 204);
+  await certificate.getByRole('button', { name: 'Edit mailing address' }).click();
+  await certificate.getByLabel('Street address or PO box').fill('102 Test Avenue');
+  await certificate.getByRole('button', { name: 'Update mailing address' }).click();
+  await certificate.getByText('Mailing address saved.', { exact: true }).waitFor();
+  assert.equal((await mutate(instructor, 'PATCH', markPath, { version: null })).status(), 409);
+  await instructor.getByRole('button', { name: 'Refresh mailing requests' }).click();
+  await instructor.getByText('102 Test Avenue', { exact: false }).waitFor();
+  const markMailed = instructor.getByRole('button', { name: 'Mark mailed', exact: true });
+  const [confirmation] = await Promise.all([
+    instructor.waitForEvent('dialog').then(async dialog => {
+      const details = { type: dialog.type(), message: dialog.message() };
+      await dialog.dismiss();
+      return details;
+    }),
+    markMailed.click(),
+  ]);
+  assert.equal(confirmation.type, 'confirm');
+  assert.ok(confirmation.message.includes([graduate.name, '102 Test Avenue', 'Suite 2'].join('\n')));
+  const pendingAfterCancel = (await (await instructor.request.get(url + mailingQueue)).json()).requests;
+  assert.equal(pendingAfterCancel[0]._id, initialRequest._id);
+  await Promise.all([
+    instructor.waitForEvent('dialog').then(dialog => dialog.accept()),
+    markMailed.click(),
+  ]);
+  await instructor.getByText('Certificate marked mailed for Student.', { exact: true }).waitFor();
+  assert.equal((await (await instructor.request.get(url + mailingQueue)).json()).requests.length, 0);
+  await instructor.getByRole('button', { name: 'Pending (0)', exact: true }).waitFor();
+  await instructor.getByRole('button', { name: 'Mailed (1)', exact: true }).click();
+  await instructor.getByText('102 Test Avenue', { exact: false }).waitFor();
+  assert.equal(await instructor.getByRole('button', { name: 'Copy for mailing label' }).count(), 0);
+  await certificate.getByRole('button', { name: 'Refresh mailing status' }).click();
+  await certificate.getByText('Marked mailed on', { exact: false }).waitFor();
+  await student.reload();
+  await certificate.getByText('Marked mailed on', { exact: false }).waitFor();
+  assert.equal(await certificate.getByLabel('Street address or PO box').count(), 0);
+  const mailed = (await (await instructor.request.get(url + mailingQueue + '?status=mailed')).json()).requests[0];
+  const returnPath = markPath + '/return-to-pending';
+  const mailedVersion = { version: mailed.certificateMailingVersion };
+  assert.equal((await mutate(student, 'PATCH', returnPath, mailedVersion)).status(), 403);
+  await Promise.all([
+    instructor.waitForEvent('dialog').then(dialog => dialog.accept()),
+    instructor.getByRole('button', { name: 'Return to Pending', exact: true }).click(),
+  ]);
+  await instructor.getByText('Mailing request returned to pending for Student.', { exact: true }).waitFor();
+  await certificate.getByRole('button', { name: 'Refresh mailing status' }).click();
+  await certificate.getByText('Mailing request pending.', { exact: true }).waitFor();
+  assert.equal((await mutate(instructor, 'PATCH', markPath, mailedVersion)).status(), 409);
+  await instructor.getByRole('button', { name: 'Mailed (0)', exact: true }).waitFor();
+  await instructor.getByRole('button', { name: 'Pending (1)', exact: true }).click();
+  await instructor.getByText('102 Test Avenue', { exact: false }).waitFor();
+  await Promise.all([
+    instructor.waitForEvent('dialog').then(dialog => dialog.accept()),
+    markMailed.click(),
+  ]);
+  await instructor.getByText('Certificate marked mailed for Student.', { exact: true }).waitFor();
+  assert.equal((await mutate(instructor, 'PATCH', returnPath, mailedVersion)).status(), 409);
+  await certificate.getByRole('button', { name: 'Refresh mailing status' }).click();
+  await certificate.getByText('Marked mailed on', { exact: false }).waitFor();
+  await certificate.getByRole('button', { name: 'Edit mailing address' }).click();
+  await certificate.getByLabel('Street address or PO box').fill('Discard this edit');
+  await certificate.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await certificate.getByRole('button', { name: 'Edit mailing address' }).click();
+  assert.equal(await certificate.getByLabel('Street address or PO box').inputValue(), '102 Test Avenue');
+  await certificate.getByLabel('Street address or PO box').fill('103 Test Avenue');
+  await certificate.getByRole('button', { name: 'Update mailing address' }).click();
+  await certificate.getByText('Mailing request pending.', { exact: true }).waitFor();
+  const pending = (await (await instructor.request.get(url + mailingQueue)).json()).requests;
+  assert.equal(pending[0].certificateMailingAddress.line1, '103 Test Avenue');
+  const removeRequest = certificate.getByRole('button', { name: 'Remove mailing request' });
+  await Promise.all([
+    student.waitForEvent('dialog').then(dialog => dialog.dismiss()),
+    removeRequest.click(),
+  ]);
+  await certificate.getByText('Mailing request pending.', { exact: true }).waitFor();
+  await Promise.all([
+    student.waitForEvent('dialog').then(dialog => dialog.accept()),
+    removeRequest.click(),
+  ]);
   await certificate.getByText('Mailing request removed.', { exact: true }).waitFor();
+  await certificate.getByText('No mailing request on file.', { exact: true }).waitFor();
   assert.equal((await (await instructor.request.get(url + mailingQueue)).json()).requests.length, 0);
   console.log('Named certificate download and private mailing-address workflow passed.');
+  let gradingChecks = 0;
+  await student.clock.install();
+  const gradingStatuses = ['missing', 'pending', 'passed', 'failed', 'failed'];
+  await student.route('**/api/submissions/*/autograde', async route => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-2);
+    const status = gradingStatuses[gradingChecks++];
+    const autograde = { status, sha: (status === 'failed' ? 'b' : 'a').repeat(40), checkedAt: new Date() };
+    if (autograde.status === 'failed') {
+      autograde.failedJob = 'grade';
+      autograde.failedStep = 'Run automated grading tests';
+      autograde.runUrl = 'https://github.com/example/taskflow/actions/runs/42';
+    }
+    const updated = await mongoose.connection.collection('academysubmissions').findOneAndUpdate(
+      { _id: new mongoose.Types.ObjectId(id) }, autogradeUpdate(autograde), { returnDocument: 'after' },
+    );
+    await route.fulfill({ json: updated.autograde });
+  });
+  await form.getByLabel('Week', { exact: true }).selectOption('7');
+  await form.getByRole('textbox', { name: /GitHub/ }).fill('https://github.com/example/taskflow/pull/1');
+  await form.getByRole('button', { name: /^(Submit project|Send revision)$/ }).click();
+  const gradedRow = student.locator('[id^="submission-"]').filter({
+    has: student.locator('a[href="https://github.com/example/taskflow/pull/1"]'),
+  });
+  const roadmapGrade = student.locator('#course-week-7').getByRole('link', { name: /GitHub grading:/ });
+  await gradedRow.getByText(/No grading run.*will check again automatically/).waitFor();
+  assert.equal(await roadmapGrade.textContent(), 'GitHub grading: Waiting for a grading run');
+  await student.clock.fastForward(16_000);
+  await gradedRow.getByText(/GitHub checks are still running.*will check again automatically/).waitFor();
+  await student.clock.fastForward(31_000);
+  await gradedRow.getByText(/GitHub checks passed.*Commit aaaaaaa/).waitFor();
+  await roadmapGrade.filter({ hasText: 'Checks passed' }).click();
+  assert.equal(new URL(student.url()).hash, '#' + await gradedRow.getAttribute('id'));
+  await student.clock.fastForward(180_000);
+  assert.equal(gradingChecks, 3);
+  await gradedRow.getByRole('button', { name: 'Refresh GitHub result' }).click();
+  await gradedRow.getByText(/GitHub checks failed/).waitFor();
+  await gradedRow.getByRole('listitem').filter({ hasText: 'Failed step Run automated grading tests' }).waitFor();
+  assert.equal(await gradedRow.getByRole('link', { name: 'View grading run' }).getAttribute('href'),
+    'https://github.com/example/taskflow/actions/runs/42');
+  assert.equal(gradingChecks, 4);
+  await gradedRow.getByRole('button', { name: 'Refresh GitHub result' }).click();
+  const attempts = gradedRow.locator('details').filter({ hasText: 'Recent grading attempts' });
+  await attempts.getByText('Recent grading attempts', { exact: true }).click();
+  assert.equal(await attempts.getByRole('listitem').count(), 2);
+  await attempts.getByText(/Checks passed.*aaaaaaa/).waitFor();
+  await attempts.getByText(/Checks failed.*bbbbbbb/).waitFor();
+  assert.equal(gradingChecks, 5);
+  await student.reload();
+  await roadmapGrade.filter({ hasText: 'Checks failed' }).waitFor();
+  await gradedRow.getByRole('listitem').filter({ hasText: 'Failed job grade' }).waitFor();
+  await attempts.getByText('Recent grading attempts', { exact: true }).click();
+  assert.equal(await attempts.getByRole('listitem').count(), 2);
+  console.log('Automatic grading updates, manual refresh, and roadmap results passed with simulated GitHub results.');
+
+  const projects = mongoose.connection.collection('academysubmissions');
+  const older = new Date('2025-01-01T00:00:00Z');
+  await projects.insertMany(Array.from({ length: 102 }, (_, index) => ({
+    user: graduate._id, week: 4, status: 'submitted',
+    url: 'https://example.test/review-pagination-' + index, createdAt: new Date(older.getTime() + index + 1),
+  })));
+  const olderFailure = await projects.insertOne({
+    user: graduate._id, week: 6, status: 'submitted', notes: 'Earlier submission with failed checks',
+    url: 'https://github.com/example/week-six/pull/1', createdAt: older, autograde: { status: 'failed' },
+  });
+  const olderId = String(olderFailure.insertedId);
+  const queuePath = '/api/submissions';
+  const firstPage = await (await instructor.request.get(url + queuePath)).json();
+  assert(!firstPage.submissions.some(item => item._id === olderId));
+  const failedPage = await (await instructor.request.get(url + queuePath + '?grade=failed')).json();
+  assert.equal(failedPage.total, 2);
+  assert(failedPage.submissions.some(item => item._id === olderId));
+  assert.equal((await instructor.request.get(url + queuePath + '?grade=unknown')).status(), 400);
+  assert.equal((await instructor.request.get(url + queuePath + '?week=9')).status(), 400);
+  const filteredPage = await (await instructor.request.get(
+    url + queuePath + '?week=6&status=submitted&grade=failed&q=STUDENT%40EXAMPLE.TEST',
+  )).json();
+  assert.equal(filteredPage.total, 1);
+  assert.equal(filteredPage.submissions[0]._id, olderId);
+
+  const reviewQueue = instructor.getByRole('region', { name: 'Student projects to review' });
+  const gradeFilter = reviewQueue.getByLabel('GitHub grading', { exact: true });
+  await gradeFilter.selectOption('failed');
+  await reviewQueue.getByText('Earlier submission with failed checks', { exact: true }).waitFor();
+  await reviewQueue.getByLabel('Review week', { exact: true }).selectOption('7');
+  await reviewQueue.getByText('Showing 1 submission.', { exact: true }).waitFor();
+  await reviewQueue.getByRole('button', { name: 'Refresh review queue' }).click();
+  await reviewQueue.getByText('Showing 1 submission.', { exact: true }).waitFor();
+  assert.equal(await gradeFilter.inputValue(), 'failed');
+  await gradeFilter.selectOption('waiting');
+  const noMatches = reviewQueue.getByText('No submissions match these filters.', { exact: true });
+  await noMatches.waitFor();
+  await gradeFilter.selectOption('failed');
+  await reviewQueue.getByLabel('Review week', { exact: true }).selectOption('6');
+  await reviewQueue.getByLabel('Review status', { exact: true }).selectOption('submitted');
+  const olderNotes = reviewQueue.getByText('Earlier submission with failed checks', { exact: true });
+  await olderNotes.waitFor();
+  const queueSearch = reviewQueue.getByRole('searchbox', { name: 'Find a student' });
+  await queueSearch.fill('unmatched@example.test');
+  await reviewQueue.getByRole('button', { name: 'Search projects' }).click();
+  await noMatches.waitFor();
+  await queueSearch.fill('STUDENT@EXAMPLE.TEST');
+  await reviewQueue.getByRole('button', { name: 'Search projects' }).click();
+  await olderNotes.waitFor();
+  const flagged = reviewQueue.getByRole('checkbox', { name: 'Follow-up flagged only' });
+  await flagged.click();
+  await noMatches.waitFor();
+  await projects.updateOne({ _id: olderFailure.insertedId }, { $set: { flaggedForFollowUp: true } });
+  await reviewQueue.getByRole('button', { name: 'Refresh review queue' }).click();
+  await reviewQueue.getByText('Flagged for follow-up.', { exact: false }).waitFor();
+  console.log('Instructor student search and combined review filters passed across pages.');
+
+  const instructorGradePath = '/api/submissions/' + olderId + '/autograde';
+  let instructorGradeChecks = 0;
+  await instructor.route('**' + instructorGradePath, async route => {
+    if (++instructorGradeChecks === 1) {
+      return route.fulfill({ status: 503, json: { error: 'GitHub is temporarily unavailable.' } });
+    }
+    const autograde = { status: 'passed', sha: 'b'.repeat(40), checkedAt: new Date() };
+    await projects.updateOne({ _id: olderFailure.insertedId }, { $set: { autograde } });
+    await route.fulfill({ json: autograde });
+  }, { times: 2 });
+  const instructorRecheck = reviewQueue.getByRole('button', { name: 'Refresh GitHub result', exact: true });
+  await instructorRecheck.click();
+  await reviewQueue.getByText('GitHub is temporarily unavailable.', { exact: true }).waitFor();
+  await reviewQueue.getByText(/GitHub checks failed/).waitFor();
+  await instructorRecheck.click();
+  await noMatches.waitFor();
+  assert.equal(await gradeFilter.inputValue(), 'failed');
+  await gradeFilter.selectOption('passed');
+  await reviewQueue.getByText(/GitHub checks passed/).waitFor();
+  assert.equal(await queueSearch.inputValue(), 'STUDENT@EXAMPLE.TEST');
+  console.log('Instructor grading rechecks moved the project between filtered results without a manual queue refresh.');
+
+  await gradeFilter.selectOption('ungraded');
+  await reviewQueue.getByLabel('Review week', { exact: true }).selectOption('4');
+  await flagged.click();
+  await reviewQueue.getByRole('button', { name: 'Next page' }).click();
+  const pageTwoStatus = reviewQueue.getByText(/^Showing 101.* of \d+ submissions\.$/);
+  await pageTwoStatus.waitFor();
+  const openFromQueue = reviewQueue.getByRole('link', { name: 'Open submission review' }).first();
+  const queueReviewHash = await openFromQueue.getAttribute('href');
+  const nextQueueRow = reviewQueue.getByRole('article').nth(1);
+  const nextReviewHash = await nextQueueRow.getByRole('link', { name: 'Open submission review' }).getAttribute('href');
+  const nextProjectUrl = await nextQueueRow.getByRole('link', { name: 'Open student project on example.test' }).getAttribute('href');
+  await openFromQueue.click();
+  await instructor.getByRole('heading', { name: 'Submission review', exact: true }).waitFor();
+  assert.equal(new URL(instructor.url()).hash, queueReviewHash);
+  const reviewNav = instructor.getByRole('navigation', { name: 'Instructor navigation' });
+  assert.equal(await reviewNav.getByRole('link', { name: 'Previous submission', exact: true }).count(), 0);
+  const firstQueueReviewId = queueReviewHash.split('/').at(-2);
+  const firstQueueReviewPath = '/api/instructor/submissions/' + firstQueueReviewId;
+  const advanceFeedback = 'The project meets the requirements. Add a short README for the next reader.';
+  await instructor.getByLabel('Feedback', { exact: true }).fill(advanceFeedback);
+  await instructor.route('**' + firstQueueReviewPath, route => route.fulfill({
+    status: 503, json: { error: 'Review save temporarily unavailable.' },
+  }), { times: 1 });
+  const saveAndOpenNext = instructor.getByRole('button', { name: 'Save and open next', exact: true });
+  await saveAndOpenNext.click();
+  await instructor.getByText('Review save temporarily unavailable.', { exact: true }).waitFor();
+  assert.equal(new URL(instructor.url()).hash, queueReviewHash);
+  assert.equal(await instructor.getByLabel('Feedback', { exact: true }).inputValue(), advanceFeedback);
+  await saveAndOpenNext.click();
+  await instructor.waitForURL('**/' + nextReviewHash);
+  await instructor.getByRole('link', { name: 'Open student project on example.test' })
+    .and(instructor.locator('a[href="' + nextProjectUrl + '"]')).waitFor();
+  const savedQueueReview = await (await instructor.request.get(url + firstQueueReviewPath)).json();
+  assert.equal(savedQueueReview.feedback, advanceFeedback);
+  assert.equal(savedQueueReview.status, 'reviewed');
+  await reviewNav.getByRole('link', { name: 'Previous submission', exact: true }).click();
+  await instructor.waitForURL('**/' + queueReviewHash);
+  await instructor.getByRole('link', { name: 'Back to review queue' }).click();
+  await pageTwoStatus.waitFor();
+  await instructor.waitForFunction(() => document.activeElement?.id === 'review-queue-heading');
+  assert.equal(await queueSearch.inputValue(), 'STUDENT@EXAMPLE.TEST');
+  assert.equal(await gradeFilter.inputValue(), 'ungraded');
+  assert.equal(await reviewQueue.getByLabel('Review week', { exact: true }).inputValue(), '4');
+  assert.equal(await reviewQueue.getByLabel('Review status', { exact: true }).inputValue(), 'submitted');
+  assert.equal(await openFromQueue.getAttribute('href'), nextReviewHash);
+  console.log('Save and open next kept the draft on error, saved before advancing, and restored the filtered queue.');
   await recovery.close();
   console.log('Password recovery passed, including one-time links and session revocation.');
   console.log('Signed-in password change passed, including current-password checks and session rotation.');

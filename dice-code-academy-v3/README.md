@@ -136,6 +136,8 @@ The enrolled roadmap links to a milestone overview and individual labs with sour
 
 Each starter has an Autograde Submission workflow and pull request checklist. MongoDB grading in Weeks 7 and 8 uses a disposable local database. The [instructor code review reply](docs/instructor-code-review.md) is available for GitHub Saved Replies.
 
+Submit the public GitHub pull request URL for any of the eight weekly projects to see the starter's grading result in the Academy. The dashboard checks GitHub after submission and records the result for the current commit. It checks again for several minutes while the run starts or finishes. If you push a fix or return later, use **Refresh GitHub result** to check again. GitHub reports the outcome of the repository's workflow. Instructor feedback and certificate eligibility are handled through the existing review process.
+
 ## About the supplied `8-Week.zip`
 
 Enrolled students can download the supplemental MERN task tracker example from the Week 8 roadmap. The archive is in `server/resources` and is served through the authenticated lesson API. It runs as a separate local app with its own database and test accounts. Use the Week 8 GitHub template for the TaskFlow capstone.

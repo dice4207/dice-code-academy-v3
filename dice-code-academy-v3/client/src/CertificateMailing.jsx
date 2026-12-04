@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 
 const fields = [
   ['recipient', 'Recipient name', 'shipping name', 100, true],
@@ -13,12 +13,31 @@ const fields = [
 export function CertificateMailingForm({ api, name }) {
   const id = useId();
   const [address, setAddress] = useState(null);
-  const [saved, setSaved] = useState(false);
+  const [mailing, setMailing] = useState(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    const controller = new AbortController();
+    api('/account/certificate-mailing', { signal: controller.signal })
+      .then(result => {
+        if (!controller.signal.aborted) setMailing(result);
+      })
+      .catch(failure => {
+        if (!controller.signal.aborted) setError(failure.message);
+      });
+    return () => controller.abort();
+  }, [api]);
+
+  const saved = Boolean(mailing?.address);
+  const mailedAt = mailing?.mailedAt;
+  const removeLabel = mailedAt ? 'Remove saved address' : 'Remove mailing request';
+
   async function request(method = 'GET') {
+    if (method === 'DELETE' && !window.confirm(mailedAt
+      ? 'Remove your saved mailing address and mailing status?'
+      : 'Cancel your printed certificate request and remove the mailing address?')) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -27,8 +46,8 @@ export function CertificateMailingForm({ api, name }) {
         method,
         ...(method === 'PUT' ? { body: JSON.stringify(address) } : {}),
       });
-      setAddress(result.address ?? { recipient: name });
-      setSaved(Boolean(result.address));
+      setMailing(result);
+      setAddress(null);
       if (method === 'PUT') setNotice('Mailing address saved.');
       if (method === 'DELETE') setNotice('Mailing request removed.');
     } catch (failure) {
@@ -41,8 +60,13 @@ export function CertificateMailingForm({ api, name }) {
   return <div className="panel certificate-mailing">
     <h4>Request a printed certificate</h4>
     <p>Optional. Your instructor uses this address to mail your certificate.</p>
+    {mailing && <p role="status">
+      {mailedAt ? 'Marked mailed on ' + new Date(mailedAt).toLocaleDateString() + '.' :
+        saved ? 'Mailing request pending.' : 'No mailing request on file.'}
+    </p>}
     {address ? <form onSubmit={event => { event.preventDefault(); request('PUT'); }}>
       <fieldset disabled={busy}>
+        {mailedAt && <p>Saving a different address starts a new mailing request.</p>}
         {fields.map(([key, label, autoComplete, maxLength, required]) => <label key={key} htmlFor={id + key}>
           {label}
           <input id={id + key} required={required} maxLength={maxLength} autoComplete={autoComplete}
@@ -53,12 +77,23 @@ export function CertificateMailingForm({ api, name }) {
         </label>)}
         <div className="actions">
           <button type="submit">{saved ? 'Update mailing address' : 'Save mailing address'}</button>
-          {saved && <button className="outline" type="button" onClick={() => request('DELETE')}>Remove mailing request</button>}
+          <button className="outline" type="button" onClick={() => setAddress(null)}>Cancel</button>
         </div>
       </fieldset>
-    </form> : <button className="outline" type="button" disabled={busy} onClick={() => request()}>
-      {busy ? 'Loading…' : 'Enter mailing address'}
-    </button>}
+    </form> : <div className="actions">
+      {mailing && <button className="outline" type="button" disabled={busy} onClick={() => {
+        setNotice('');
+        setError('');
+        setAddress(mailing.address ?? { recipient: name });
+      }}>{saved ? 'Edit mailing address' : 'Enter mailing address'}</button>}
+      {saved && <button className="outline" type="button" disabled={busy} onClick={() => request('DELETE')}>
+        {removeLabel}
+      </button>}
+      {(saved || error) && <button className="outline" type="button" disabled={busy} onClick={() => request()}>
+        Refresh mailing status
+      </button>}
+    </div>}
+    {!mailing && !error && <p role="status">Loading mailing status…</p>}
     {notice && <p role="status">{notice}</p>}
     {error && <p role="alert" className="error">{error}</p>}
   </div>;
@@ -66,17 +101,29 @@ export function CertificateMailingForm({ api, name }) {
 
 export function CertificateMailingQueue({ api }) {
   const [requests, setRequests] = useState(null);
+  const [counts, setCounts] = useState(null);
   const [next, setNext] = useState(null);
+  const [status, setStatus] = useState('pending');
+  const [searchInput, setSearchInput] = useState('');
+  const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
-  async function load(after) {
+  async function load(target, { after, term = search } = {}) {
     setBusy(true);
     setError('');
+    setNotice('');
     try {
-      const result = await api('/instructor/certificate-mailing' + (after ? '?after=' + encodeURIComponent(after) : ''));
+      const query = new URLSearchParams({ status: target });
+      if (after) query.set('after', after);
+      if (term) query.set('search', term);
+      const result = await api('/instructor/certificate-mailing?' + query);
       setRequests(current => after ? [...current, ...result.requests] : result.requests);
+      setCounts(result.counts);
       setNext(result.next);
+      setStatus(target);
+      setSearch(term);
     } catch (failure) {
       setError(failure.message);
     } finally {
@@ -84,28 +131,105 @@ export function CertificateMailingQueue({ api }) {
     }
   }
 
+  async function updateMailingStatus(student, label) {
+    const returningToPending = status === 'mailed';
+    const question = returningToPending
+      ? 'Return this certificate request to Pending? The graduate will see it as pending.'
+      : 'Has this certificate been mailed to the following address?\n\n' + label +
+        '\n\nThe graduate will see the mailing date.';
+    if (!window.confirm(question)) return;
+
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const path = '/instructor/certificate-mailing/' + student._id;
+      await api(returningToPending ? path + '/return-to-pending' : path, {
+        method: 'PATCH',
+        body: JSON.stringify({ version: student.certificateMailingVersion ?? null }),
+      });
+      setRequests(current => current.filter(item => item._id !== student._id));
+      setCounts(current => current && ({
+        pending: current.pending + (returningToPending ? 1 : -1),
+        mailed: current.mailed + (returningToPending ? -1 : 1),
+      }));
+      setNotice(returningToPending ? 'Mailing request returned to pending for ' + student.name + '.' :
+        'Certificate marked mailed for ' + student.name + '.');
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyMailingAddress(label) {
+    setError('');
+    setNotice('');
+    try {
+      await navigator.clipboard.writeText(label);
+      setNotice('Mailing address copied.');
+    } catch {
+      setError('Clipboard access is unavailable. Select the address and copy it manually.');
+    }
+  }
+
   return <section className="panel certificate-mailing" aria-labelledby="certificate-mailing-heading">
     <h3 id="certificate-mailing-heading">Certificate mailing requests</h3>
-    <button className="outline" type="button" disabled={busy} onClick={() => load()}>
+    <button className="outline" type="button" disabled={busy} onClick={() => load(status)}>
       {requests ? 'Refresh mailing requests' : 'View mailing requests'}
     </button>
+    {requests && <div className="actions">
+      <button className="outline" type="button" aria-pressed={status === 'pending'} disabled={busy}
+        onClick={() => load('pending')}>Pending{counts && ' (' + counts.pending + ')'}</button>
+      <button className="outline" type="button" aria-pressed={status === 'mailed'} disabled={busy}
+        onClick={() => load('mailed')}>Mailed{counts && ' (' + counts.mailed + ')'}</button>
+    </div>}
+    {requests && <form role="search" aria-label="Certificate mailing requests" onSubmit={event => {
+      event.preventDefault();
+      load(status, { term: searchInput.trim() });
+    }}>
+      <label>Student name, email, or mailing recipient
+        <input type="search" maxLength={100} value={searchInput} disabled={busy}
+          onChange={event => setSearchInput(event.target.value)}/>
+      </label>
+      <div className="actions">
+        <button type="submit" disabled={busy}>Search requests</button>
+        {search && <button className="outline" type="button" disabled={busy} onClick={() => {
+          setSearchInput('');
+          load(status, { term: '' });
+        }}>Clear search</button>}
+      </div>
+    </form>}
     {busy && <p role="status">Loading mailing requests…</p>}
+    {notice && <p role="status">{notice}</p>}
     {error && <p role="alert" className="error">{error}</p>}
-    {requests?.length === 0 && <p>No mailing requests yet.</p>}
+    {requests?.length === 0 && <p role="status">{search ? 'No requests match your search in this tab.' :
+      status === 'pending' ? 'No pending mailing requests.' : 'No certificates marked mailed.'}</p>}
     {requests?.length > 0 && <ul className="certificate-address-list">
       {requests.map(student => {
-        const address = student.certificateMailingAddress;
+        const { recipient, line1, line2, city, region, postalCode, country } = student.certificateMailingAddress;
+        const locality = [[city, region].filter(Boolean).join(', '), postalCode].filter(Boolean).join(' ');
+        const label = [recipient, line1, line2, locality, country].filter(Boolean).join('\n');
         return <li key={student._id}>
           <strong>{student.name}</strong> <span className="mini">{student.email}</span>
-          <address>{address.recipient}<br/>{address.line1}<br/>
-            {address.line2 && <>{address.line2}<br/></>}
-            {[address.city, address.region].filter(Boolean).join(', ')} {address.postalCode}<br/>
-            {address.country}
-          </address>
+          <address>{label}</address>
+          {status === 'pending' ? <div className="actions">
+            <button className="outline" type="button" disabled={busy} onClick={() => copyMailingAddress(label)}>
+              Copy for mailing label
+            </button>
+            <button className="outline" type="button" disabled={busy}
+              onClick={() => updateMailingStatus(student, label)}>Mark mailed</button>
+          </div> :
+            <>
+              <p className="mini">Marked mailed on {new Date(student.certificateMailedAt).toLocaleDateString()}.</p>
+              <button className="outline" type="button" disabled={busy}
+                onClick={() => updateMailingStatus(student, label)}>Return to Pending</button>
+            </>}
         </li>;
       })}
     </ul>}
-    {next && <button className="outline" type="button" disabled={busy} onClick={() => load(next)}>Load more requests</button>}
+    {next && <button className="outline" type="button" disabled={busy}
+      onClick={() => load(status, { after: next })}>Load more requests</button>}
   </section>;
 }
 

@@ -8,6 +8,7 @@ import { curriculum } from '../../client/src/curriculum.js';
 import { liveSessions } from '../../client/src/cohortSchedule.js';
 import { taskFlowLabs } from '../../client/src/taskFlowLabs.js';
 import { createCheckoutSession } from './payments.js';
+import { autogradeUpdate, checkProject } from './project-autograde.js';
 import { accountMailer, passwordResetLifetime, verificationLifetime } from './verification-email.js';
 if(!process.env.JWT_SECRET || process.env.JWT_SECRET.length<32) throw Error('Set a strong JWT_SECRET in server/.env');
 if(!process.env.MONGODB_URI) throw Error('Set MONGODB_URI in server/.env');
@@ -503,33 +504,101 @@ function privateResponse(req, res, next) {
   next();
 }
 
+async function studentMailingRequest(id) {
+  const student = await User.findById(id).select('certificateMailingAddress certificateMailedAt').lean();
+  return { address: student?.certificateMailingAddress ?? null, mailedAt: student?.certificateMailedAt ?? null };
+}
+
 app.get('/api/account/certificate-mailing', privateResponse, auth, certificateGraduate, wrap(async (req, res) => {
-  const student = await User.findById(req.user.id).select('certificateMailingAddress').lean();
-  res.json({ address: student?.certificateMailingAddress ?? null });
+  res.json(await studentMailingRequest(req.user.id));
 }));
 
 app.put('/api/account/certificate-mailing', privateResponse, auth, certificateGraduate, wrap(async (req, res) => {
   const address = parse(certificateAddressFields, req.body);
-  await User.updateOne({ _id: req.user.id }, { $set: { certificateMailingAddress: address } }, { runValidators: true });
-  res.json({ address });
+  const changedFields = Object.entries(address).map(([key, value]) => ({
+    ['certificateMailingAddress.' + key]: { $ne: value },
+  }));
+  await User.updateOne({ _id: req.user.id, $or: changedFields }, {
+    $set: { certificateMailingAddress: address, certificateMailingVersion: randomBytes(16).toString('hex') },
+    $unset: { certificateMailedAt: 1 },
+  }, { runValidators: true });
+  res.json(await studentMailingRequest(req.user.id));
 }));
 
 app.delete('/api/account/certificate-mailing', privateResponse, auth, wrap(async (req, res) => {
-  await User.updateOne({ _id: req.user.id }, { $unset: { certificateMailingAddress: 1 } });
+  await User.updateOne({ _id: req.user.id }, {
+    $unset: { certificateMailingAddress: 1, certificateMailingVersion: 1, certificateMailedAt: 1 },
+  });
   res.sendStatus(204);
 }));
 
 app.get('/api/instructor/certificate-mailing', privateResponse, auth, instructor, wrap(async (req, res) => {
-  const filter = { certificateMailingAddress: { $exists: true }, role: 'student' };
+  const status = req.query.status ?? 'pending';
+  const search = req.query.search ?? '';
+  if (status !== 'pending' && status !== 'mailed') return res.sendStatus(400);
+  if (typeof search !== 'string' || search.length > 100) return res.sendStatus(400);
+  const filter = {
+    certificateMailingAddress: { $exists: true }, role: 'student',
+  };
+  if (search.trim()) {
+    const match = literalSearch(search.trim());
+    filter.$or = [{ name: match }, { email: match }, { 'certificateMailingAddress.recipient': match }];
+  }
+  const statusFilters = {
+    pending: { certificateMailedAt: null },
+    mailed: { certificateMailedAt: { $type: 'date' } },
+  };
+  const pageFilter = { ...statusFilters[status] };
   if (req.query.after !== undefined) {
     if (typeof req.query.after !== 'string' || !mongoose.isObjectIdOrHexString(req.query.after)) return res.sendStatus(400);
-    filter._id = { $lt: req.query.after };
+    pageFilter._id = { $lt: new mongoose.Types.ObjectId(req.query.after) };
   }
   const pageSize = 30;
-  const students = await User.find(filter).select('name email certificateMailingAddress')
-    .sort({ _id: -1 }).limit(pageSize + 1).lean();
+  const [{ students, pending, mailed }] = await User.aggregate([
+    { $match: filter },
+    { $project: {
+      name: 1, email: 1, certificateMailingAddress: 1,
+      certificateMailingVersion: 1, certificateMailedAt: 1,
+    } },
+    { $facet: {
+      students: [{ $match: pageFilter }, { $sort: { _id: -1 } }, { $limit: pageSize + 1 }],
+      pending: [{ $match: statusFilters.pending }, { $count: 'total' }],
+      mailed: [{ $match: statusFilters.mailed }, { $count: 'total' }],
+    } },
+  ]);
   const requests = students.slice(0, pageSize);
-  res.json({ requests, next: students.length > pageSize ? requests.at(-1)._id : null });
+  res.json({
+    requests,
+    next: students.length > pageSize ? requests.at(-1)._id : null,
+    counts: { pending: pending[0]?.total ?? 0, mailed: mailed[0]?.total ?? 0 },
+  });
+}));
+
+const certificateMailingVersion = z.string().regex(/^[a-f0-9]{32}$/).nullable();
+
+app.patch('/api/instructor/certificate-mailing/:id', privateResponse, auth, instructor, wrap(async (req, res) => {
+  if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.sendStatus(400);
+  const { version } = parse(z.object({ version: certificateMailingVersion }).strict(), req.body);
+  const result = await User.updateOne({
+    _id: req.params.id, role: 'student', certificateMailingAddress: { $exists: true },
+    certificateMailingVersion: version, certificateMailedAt: null,
+  }, { $set: { certificateMailedAt: new Date() } });
+  if (!result.modifiedCount) return res.status(409).json({ error: 'This request changed. Refresh the mailing list before marking it mailed.' });
+  res.sendStatus(204);
+}));
+
+app.patch('/api/instructor/certificate-mailing/:id/return-to-pending', privateResponse, auth, instructor, wrap(async (req, res) => {
+  if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.sendStatus(400);
+  const { version } = parse(z.object({ version: certificateMailingVersion }).strict(), req.body);
+  const result = await User.updateOne({
+    _id: req.params.id, role: 'student', certificateMailingAddress: { $exists: true },
+    certificateMailingVersion: version, certificateMailedAt: { $type: 'date' },
+  }, {
+    $unset: { certificateMailedAt: 1 },
+    $set: { certificateMailingVersion: randomBytes(16).toString('hex') },
+  });
+  if (!result.modifiedCount) return res.status(409).json({ error: 'This request changed. Refresh the mailing list before returning it to pending.' });
+  res.sendStatus(204);
 }));
 app.get('/api/curriculum',(req,res)=>res.json(curriculum.map(([title,project],i)=>({week:i+1,title,project}))));
 app.get('/api/lessons',auth,paid,wrap(async(req,res)=>{
@@ -575,26 +644,76 @@ app.get('/api/cohorts',wrap(async(req,res)=>{const cohorts=await Cohort.find().s
 app.post('/api/cohorts/:id/join',auth,wrap(async(req,res)=>{if(req.user.plan!=='mentored')return res.status(403).json({error:'Mentorship plan required'});const cohort=await Cohort.findById(req.params.id);if(!cohort)return res.sendStatus(404);if(await Seat.exists({cohort:cohort.id,user:req.user.id}))return res.json({ok:true});const reserved=await Cohort.findOneAndUpdate({_id:cohort.id,$expr:{$lt:['$filled','$capacity']}},{$inc:{filled:1}},{new:true});if(!reserved)return res.status(409).json({error:'Cohort is full'});try{await Seat.create({cohort:cohort.id,user:req.user.id});res.json({ok:true})}catch(e){await Cohort.updateOne({_id:cohort.id},{$inc:{filled:-1}});if(e.code===11000)return res.json({ok:true});throw e}}));
 app.get('/api/my-classes',auth,wrap(async(req,res)=>{const seats=await Seat.find({user:req.user.id}).populate('cohort');res.json(seats.map(s=>({id:s.cohort.id,name:s.cohort.name,startDate:s.cohort.startDate,meetingUrl:s.cohort.meetingUrl,sessionDays:s.cohort.sessionDays,sessionMinutes:s.cohort.sessionMinutes,sessions:s.cohort.sessions,timezone:s.cohort.timezone})))}));
 app.post('/api/submissions',auth,paid,wrap(async(req,res)=>{const d=parse(z.object({week:z.number().int().min(1).max(8),url:z.string().trim().max(500).url().refine(value=>{try{const parsed=new URL(value);return parsed.protocol==='https:'&&!parsed.username&&!parsed.password&&Boolean(parsed.hostname)}catch{return false}},'Use a valid HTTPS link without embedded login credentials.' ).transform(value=>new URL(value).href),notes:z.string().max(3000).default('')}),req.body);res.status(201).json(await Submission.create({...d,user:req.user.id}))}));
+const submissionGradeFilters = {
+  passed: { 'autograde.status': 'passed' },
+  failed: { 'autograde.status': 'failed' },
+  waiting: { 'autograde.status': { $in: ['pending', 'missing'] } },
+  incomplete: { 'autograde.status': 'incomplete' },
+  ungraded: { 'autograde.status': { $nin: ['passed', 'failed', 'pending', 'missing', 'incomplete'] } },
+};
 app.get('/api/submissions',auth,wrap(async(req,res)=>{
   if (req.user.role === 'instructor') {
     const page = Number(req.query.page ?? 1);
     if (!Number.isInteger(page) || page < 1 || page > 10000) {
       return res.status(400).json({ error: 'Page must be a positive integer.' });
     }
+    const grade = req.query.grade ?? '';
+    if (typeof grade !== 'string' || (grade && !Object.hasOwn(submissionGradeFilters, grade))) {
+      return res.status(400).json({ error: 'Choose a valid GitHub grading filter.' });
+    }
+    const { week = '', status = '', flagged = '', q = '' } = req.query;
+    if ((week !== '' && (typeof week !== 'string' || !/^[1-8]$/.test(week))) ||
+        !['', 'submitted', 'reviewed'].includes(status) || !['', 'true'].includes(flagged) ||
+        typeof q !== 'string' || q.length > 100) {
+      return res.status(400).json({ error: 'Choose valid review queue filters.' });
+    }
+    const filter = grade ? { ...submissionGradeFilters[grade] } : {};
+    if (week) filter.week = Number(week);
+    if (status) filter.status = status;
+    if (flagged) filter.flaggedForFollowUp = true;
+    if (q.trim()) {
+      const match = literalSearch(q.trim());
+      filter.user = { $in: await User.distinct('_id', { $or: [{ name: match }, { email: match }] }) };
+    }
     const pageSize = 100;
     const [submissions, total] = await Promise.all([
-      Submission.find()
+      Submission.find(filter)
         .sort({flaggedForFollowUp:-1,status:-1,createdAt:-1,_id:-1})
         .skip((page - 1) * pageSize)
         .limit(pageSize)
         .populate('user','name email')
         .lean(),
-      Submission.countDocuments(),
+      Submission.countDocuments(filter),
     ]);
     res.set('Cache-Control', 'private, no-store');
     return res.json({ submissions, total, page, pageSize });
   }
   res.json(await Submission.find({user:req.user.id}).select('-flaggedForFollowUp').sort({createdAt:-1}).limit(100).lean());
+}));
+const projectCheckLimit = rateLimit({
+  windowMs: 5 * 60_000, limit: 12, standardHeaders: 'draft-7', legacyHeaders: false,
+  keyGenerator: req => req.user.id,
+  message: { error: 'Too many project checks. Try again in a few minutes.' },
+});
+app.post('/api/submissions/:id/autograde', privateResponse, auth, projectCheckLimit, wrap(async (req, res) => {
+  if (req.user.role !== 'instructor' && req.user.plan === 'free') return res.sendStatus(403);
+  if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.sendStatus(404);
+  const filter = { _id: req.params.id };
+  if (req.user.role !== 'instructor') filter.user = req.user.id;
+  const submission = await Submission.findOne(filter).select('url').lean();
+  if (!submission) return res.sendStatus(404);
+  const checkedAt = new Date();
+  const result = await checkProject(submission.url);
+  if (result.status === 'unavailable') {
+    return res.status(503).json({ error: 'GitHub is unavailable for grading right now. Try again shortly.' });
+  }
+  const snapshot = { ...result, checkedAt };
+  const updated = await Submission.findOneAndUpdate({
+    ...filter,
+    $or: [{ 'autograde.checkedAt': { $exists: false } }, { 'autograde.checkedAt': { $lte: checkedAt } }],
+  }, autogradeUpdate(snapshot), { new: true, timestamps: false }).select('autograde').lean();
+  const current = updated ?? await Submission.findOne(filter).select('autograde').lean();
+  res.json(current?.autograde ?? snapshot);
 }));
 app.get('/api/instructor/stats', auth, instructor, wrap(async (req, res) => {
   const [students, mentored, submissions, cohorts, dueFollowUps] = await Promise.all([
