@@ -3,7 +3,8 @@ import StarterProject from './StarterProject.jsx';
 import StarterReview from './StarterReview.jsx';
 import JavaScriptLesson from './JavaScriptLesson.jsx';
 import CssLesson from './CssLesson.jsx';
-import React,{useCallback,useEffect,useRef,useState} from 'react';import{createRoot}from'react-dom/client';import './style.css';import FreeLesson from './FreeLesson.jsx';
+import React,{useCallback,useEffect,useId,useRef,useState} from 'react';import{createRoot}from'react-dom/client';import './style.css';import FreeLesson from './FreeLesson.jsx';
+import { Eye, EyeOff } from 'lucide-react';
 import { curriculum } from './curriculum.js';
 import { taskFlowLabs } from './taskFlowLabs.js';
 import { CohortSchedulePage, TaskFlowLab, TaskFlowOverview, WeekOneLab } from './CohortAndLab.jsx';
@@ -13,12 +14,29 @@ import CourseMenu from './CourseMenu.jsx';
 import './cohort-enrollment.css';
 function readCsrfToken(){return document.cookie.split('; ').find(cookie=>cookie.startsWith('academy_csrf='))?.slice('academy_csrf='.length)||''}
 async function api(path,opts={}){const method=(opts.method||'GET').toUpperCase();const headers={'Content-Type':'application/json',...opts.headers};if(!['GET','HEAD','OPTIONS'].includes(method))headers['X-CSRF-Token']=readCsrfToken();const r=await fetch('/api'+path,{credentials:'same-origin',...opts,method,headers});const j=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(new Error(j.error||'Request failed'),{status:r.status,data:j});return j}
+function PasswordField({ label, id, inputRef, ...inputProps }) {
+  const generatedId = useId();
+  const inputId = id || generatedId;
+  const [visible, setVisible] = useState(false);
+  const Icon = visible ? EyeOff : Eye;
+
+  return <div className="password-control">
+    <label htmlFor={inputId}>{label}</label>
+    <div className="password-field">
+      <input {...inputProps} id={inputId} ref={inputRef} type={visible ? 'text' : 'password'}/>
+      <button className="password-toggle" type="button" aria-label={`${visible ? 'Hide' : 'Show'} ${label.toLowerCase()}`}
+        aria-controls={inputId} onClick={() => setVisible(previous => !previous)}>
+        <Icon size={18} aria-hidden="true"/>
+      </button>
+    </div>
+  </div>;
+}
+
 function Auth({ onLogin, verifiedEmail = '' }) {
   const [mode, setMode] = useState('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState(verifiedEmail);
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [verification, setVerification] = useState('');
@@ -85,7 +103,6 @@ function Auth({ onLogin, verifiedEmail = '' }) {
 
   function switchMode() {
     setMode(isLogin ? 'register' : 'login');
-    setShowPassword(false);
     setError('');
     setVerification('');
   }
@@ -96,19 +113,9 @@ function Auth({ onLogin, verifiedEmail = '' }) {
     <form onSubmit={submit}>
       {!isLogin && <label>Your name<input required minLength={2} value={name} onChange={event => setName(event.target.value)}/></label>}
       <label>Email<input type="email" required value={email} onChange={event => setEmail(event.target.value)}/></label>
-      <div className="password-control">
-        <label htmlFor="academy-password">Password</label>
-        <div className="password-field">
-          <input id="academy-password" ref={signInPassword} type={showPassword ? 'text' : 'password'} autoComplete={isLogin ? 'current-password' : 'new-password'} minLength={8} required value={password} onChange={event => setPassword(event.target.value)}/>
-          <button className="password-toggle" type="button" aria-label={showPassword ? 'Hide password' : 'Show password'} aria-controls="academy-password" onClick={() => setShowPassword(visible => !visible)}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/>
-              <circle cx="12" cy="12" r="3"/>
-              {showPassword && <path d="m3 3 18 18"/>}
-            </svg>
-          </button>
-        </div>
-      </div>
+      <PasswordField key={mode} label="Password" id="academy-password" inputRef={signInPassword}
+        autoComplete={isLogin ? 'current-password' : 'new-password'} minLength={8} required
+        value={password} onChange={event => setPassword(event.target.value)}/>
       <button disabled={busy}>{busy ? 'Please wait?' : isLogin ? 'Sign in' : 'Create account'}</button>
       {verification && <button className="outline" type="submit" value="resend" disabled={busy || resendWait > 0}>
         {resendWait ? `Resend available in ${resendWait}s` : 'Resend verification email'}
@@ -150,8 +157,8 @@ function VerifyEmail({ token, ready, signedIn, onVerified }) {
       <h1 id="verify-email-heading">Verify your Academy email</h1>
       {verified ? <p role="status">{signedIn ? 'Email verified. Your account is ready.' : 'Email verified. You can now sign in.'}</p> : validToken ? <form onSubmit={verify}>
         <p>Enter the Academy password you used to create your account.</p>
-        <label>Academy password<input type="password" autoComplete="current-password" minLength={8} maxLength={128}
-          required value={password} onChange={event => setPassword(event.target.value)}/></label>
+        <PasswordField label="Academy password" autoComplete="current-password" minLength={8} maxLength={128}
+          required value={password} onChange={event => setPassword(event.target.value)}/>
         <button type="submit" disabled={busy || !ready}>{busy ? 'Verifying…' : 'Verify email'}</button>
         {error && <p className="error" role="alert">{error}</p>}
       </form> : <p role="alert">This verification link is invalid. Sign in to request a new one.</p>}
@@ -208,10 +215,10 @@ function PasswordRecovery({ token, ready, onReset }) {
         ? 'Password reset. Sign in with your new password.'
         : 'If you have a verified Academy account, look for a password reset link in your email.'}</p> : validToken ? <form onSubmit={submit}>
         {resetting ? <>
-          <label>New password<input type="password" autoComplete="new-password" minLength={8} maxLength={72} required
-            value={password} onChange={event => setPassword(event.target.value)}/></label>
-          <label>Confirm new password<input type="password" autoComplete="new-password" minLength={8} maxLength={72} required
-            value={confirmation} onChange={event => setConfirmation(event.target.value)}/></label>
+          <PasswordField label="New password" autoComplete="new-password" minLength={8} maxLength={72} required
+            value={password} onChange={event => setPassword(event.target.value)}/>
+          <PasswordField label="Confirm new password" autoComplete="new-password" minLength={8} maxLength={72} required
+            value={confirmation} onChange={event => setConfirmation(event.target.value)}/>
         </> : <label>Email<input type="email" autoComplete="email" maxLength={200} required
           value={email} onChange={event => setEmail(event.target.value)}/></label>}
         <button type="submit" disabled={busy || !ready}>{resetting ? 'Set new password' : 'Send password reset link'}</button>
@@ -322,8 +329,8 @@ function RevokeOtherSessions({ onUpdated }) {
     <summary>Sign out other sessions</summary>
     <form onSubmit={submit} aria-label="Sign out other sessions">
       <p className="mini">Confirm your password to end other sign-ins. This session stays open.</p>
-      <label>Current password<input type="password" autoComplete="current-password" minLength={8} maxLength={128}
-        required value={currentPassword} onChange={event => setCurrentPassword(event.target.value)}/></label>
+      <PasswordField label="Current password" autoComplete="current-password" minLength={8} maxLength={128}
+        required value={currentPassword} onChange={event => setCurrentPassword(event.target.value)}/>
       <button type="submit" disabled={busy}>{busy ? 'Signing out…' : 'End other sessions'}</button>
       {saved && <p role="status">Your other sessions were signed out.</p>}
       {error && <p className="error" role="alert">{error}</p>}
@@ -366,12 +373,12 @@ function ChangePassword({ onUpdated }) {
   return <details className="panel account-security">
     <summary>Change password</summary>
     <form onSubmit={submit} aria-label="Change password">
-      <label>Current password<input type="password" autoComplete="current-password" minLength={8} maxLength={128} required
-        value={currentPassword} onChange={event => setCurrentPassword(event.target.value)}/></label>
-      <label>New password<input type="password" autoComplete="new-password" minLength={8} maxLength={72} required
-        value={password} onChange={event => setPassword(event.target.value)}/></label>
-      <label>Confirm new password<input type="password" autoComplete="new-password" minLength={8} maxLength={72} required
-        value={confirmation} onChange={event => setConfirmation(event.target.value)}/></label>
+      <PasswordField label="Current password" autoComplete="current-password" minLength={8} maxLength={128} required
+        value={currentPassword} onChange={event => setCurrentPassword(event.target.value)}/>
+      <PasswordField label="New password" autoComplete="new-password" minLength={8} maxLength={72} required
+        value={password} onChange={event => setPassword(event.target.value)}/>
+      <PasswordField label="Confirm new password" autoComplete="new-password" minLength={8} maxLength={72} required
+        value={confirmation} onChange={event => setConfirmation(event.target.value)}/>
       <p className="mini">Changing your password signs out your other sessions.</p>
       <button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save new password'}</button>
       {saved && <p role="status">Password changed. Your other sessions were signed out.</p>}

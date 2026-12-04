@@ -144,10 +144,10 @@ try {
       assert.equal(new URL(freshLink).origin, url);
       await page.goto(freshLink);
       assert.equal((await mutate(page, 'POST', '/api/auth/login', credentials)).status(), 403);
-      await page.getByLabel('Academy password').fill('wrong-password');
+      await page.getByLabel('Academy password', { exact: true }).fill('wrong-password');
       await page.getByRole('button', { name: 'Verify email', exact: true }).click();
       await page.getByText('Incorrect Academy password', { exact: true }).waitFor();
-      await page.getByLabel('Academy password').fill(credentials.password);
+      await page.getByLabel('Academy password', { exact: true }).fill(credentials.password);
       await page.getByRole('button', { name: 'Verify email', exact: true }).click();
       await page.getByText('Email verified. You can now sign in.', { exact: true }).waitFor();
       const reused = await mutate(page, 'POST', '/api/auth/verify-email', {
@@ -693,7 +693,15 @@ try {
   const currentPassword = changeForm.getByLabel('Current password', { exact: true });
   const replacement = 'changed-capstone-test-password';
   await currentPassword.fill('incorrect-password');
-  await changeForm.getByLabel('New password', { exact: true }).fill(replacement);
+  const newPasswordField = changeForm.getByLabel('New password', { exact: true });
+  await newPasswordField.fill(replacement);
+  assert.equal(await newPasswordField.getAttribute('type'), 'password');
+  await changeForm.getByRole('button', { name: 'Show new password', exact: true }).click();
+  assert.equal(await newPasswordField.getAttribute('type'), 'text');
+  assert.equal(await currentPassword.getAttribute('type'), 'password');
+  assert.equal(await newPasswordField.inputValue(), replacement);
+  await changeForm.getByRole('button', { name: 'Hide new password', exact: true }).click();
+  assert.equal(await newPasswordField.getAttribute('type'), 'password');
   await changeForm.getByLabel('Confirm new password', { exact: true }).fill(replacement);
   const savePassword = changeForm.getByRole('button', { name: 'Save new password' });
   await savePassword.click();
@@ -712,7 +720,7 @@ try {
   });
   await recovery.getByText('Sign out other sessions', { exact: true }).click();
   const sessionsForm = recovery.getByRole('form', { name: 'Sign out other sessions' });
-  await sessionsForm.getByLabel('Current password').fill(replacement);
+  await sessionsForm.getByLabel('Current password', { exact: true }).fill(replacement);
   await sessionsForm.getByRole('button', { name: 'End other sessions' }).click();
   await sessionsForm.getByText('Your other sessions were signed out.', { exact: true }).waitFor();
   const revokedAt = activity.locator('div').filter({ hasText: 'Other sessions last signed out' }).locator('time');
@@ -748,7 +756,7 @@ try {
   const instructorMessage = JSON.parse(await readFile(join(emailOutbox, newMessage), 'utf8'));
   assert.equal(instructorMessage.to, 'instructor@example.test');
   await instructor.goto(instructorMessage.link);
-  await instructor.getByLabel('Academy password').fill('capstone-test-password');
+  await instructor.getByLabel('Academy password', { exact: true }).fill('capstone-test-password');
   await instructor.getByRole('button', { name: 'Verify email', exact: true }).click();
   await instructor.getByText('Email verified. Your account is ready.', { exact: true }).waitFor();
   await instructor.getByRole('link', { name: 'Back to account' }).click();
