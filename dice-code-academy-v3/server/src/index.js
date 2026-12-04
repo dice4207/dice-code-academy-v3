@@ -1,18 +1,21 @@
 import 'dotenv/config';
 import { fileURLToPath } from 'node:url';
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import express from 'express';import helmet from 'helmet';import cookieParser from 'cookie-parser';import rateLimit from 'express-rate-limit';import mongoose from 'mongoose';import bcrypt from 'bcryptjs';import jwt from 'jsonwebtoken';import Stripe from 'stripe';import {z} from 'zod';
 import {User,Progress,Lesson,Cohort,Seat,Submission,Payment,CohortApplication} from './models.js';
 import {courseLessons} from './course.js';
 import { curriculum } from '../../client/src/curriculum.js';
 import { liveSessions } from '../../client/src/cohortSchedule.js';
+import { taskFlowLabs } from '../../client/src/taskFlowLabs.js';
 import { createCheckoutSession } from './payments.js';
+import { accountMailer, passwordResetLifetime, verificationLifetime } from './verification-email.js';
 if(!process.env.JWT_SECRET || process.env.JWT_SECRET.length<32) throw Error('Set a strong JWT_SECRET in server/.env');
 if(!process.env.MONGODB_URI) throw Error('Set MONGODB_URI in server/.env');
 await mongoose.connect(process.env.MONGODB_URI);const app=express();app.disable('x-powered-by');app.use(helmet());app.use(cookieParser());
 await CohortApplication.init();
 const stripe=process.env.STRIPE_SECRET_KEY?new Stripe(process.env.STRIPE_SECRET_KEY):null;
 const origin=process.env.PUBLIC_URL||'http://localhost:5173';
+const sendAccountEmail = accountMailer(origin);
 // Stripe needs the unmodified raw request body to verify its signature.
 app.post('/api/payments/webhook',express.raw({type:'application/json'}),async(req,res)=>{
   if(!process.env.STRIPE_WEBHOOK_SECRET)return res.sendStatus(503);
@@ -94,8 +97,8 @@ app.post('/api/payments/webhook',express.raw({type:'application/json'}),async(re
     res.json({received:true});
   }catch(e){console.error('Webhook processing failed',e);res.sendStatus(500)}
 });
-app.use(express.json({limit:'32kb'}));app.use('/api/auth',rateLimit({windowMs:15*60*1000,limit:30,standardHeaders:'draft-7',legacyHeaders:false}));
-const wrap=f=>(req,res,next)=>Promise.resolve(f(req,res,next)).catch(next);const safeUser=u=>({id:String(u._id),name:u.name,email:u.email,role:u.role,plan:u.plan});
+app.use(express.json({limit:'32kb'}));app.use('/api/auth',rateLimit({windowMs:15*60*1000,limit:30,standardHeaders:'draft-7',legacyHeaders:false,skip:req=>['GET','HEAD','OPTIONS'].includes(req.method)}));
+const wrap=f=>(req,res,next)=>Promise.resolve(f(req,res,next)).catch(next);const safeUser=u=>({id:String(u._id),name:u.name,email:u.email,role:u.role,plan:u.plan,emailVerifiedAt:u.emailVerifiedAt??null,signInAlerts:Boolean(u.signInAlerts),previousSignInAt:u.previousSignInAt??null,recentSignIns:u.recentSignIns??[u.lastSignInAt,u.previousSignInAt].filter(Boolean),passwordChangedAt:u.passwordChangedAt??null,otherSessionsRevokedAt:u.otherSessionsRevokedAt??null});
 const cookieOptions={httpOnly:true,sameSite:'lax',secure:process.env.NODE_ENV==='production',path:'/',maxAge:7*864e5};
 const csrfOptions={sameSite:'lax',secure:process.env.NODE_ENV==='production',path:'/',maxAge:7*864e5};
 const sessionCookie = '__session';
@@ -130,11 +133,23 @@ app.use('/api', (req,res,next) => {
   if (['GET','HEAD','OPTIONS'].includes(req.method) || req.path === '/payments/webhook') return next();
   csrf(req,res,next);
 });
-const auth=wrap(async(req,res,next)=>{try{const token=req.cookies[sessionCookie];if(!token)return res.sendStatus(401);const payload=jwt.verify(token,process.env.JWT_SECRET);const user=await User.findById(payload.id);if(!user)return res.sendStatus(401);req.user=user;next()}catch{return res.sendStatus(401)}});
+const canSignIn = user => user.role === 'instructor' || Boolean(user.emailVerifiedAt);
+const verificationCooldown = 60 * 1000;
+const verificationWait = user => Math.max(0, Math.ceil((Number(user.emailVerificationSentAt ?? 0) + verificationCooldown - Date.now()) / 1000));
+const verificationRequired = (res, user) => res.status(403).json({
+  error: 'Verify your email before signing in.', code: 'email-verification-required', resendAfterSeconds: verificationWait(user),
+});
+const auth=wrap(async(req,res,next)=>{try{const token=req.cookies[sessionCookie];if(!token)return res.sendStatus(401);const payload=jwt.verify(token,process.env.JWT_SECRET);const user=await User.findById(payload.id);if(!user||(payload.version??0)!==(user.sessionVersion??0))return res.sendStatus(401);if(!canSignIn(user))return verificationRequired(res,user);req.user=user;next()}catch{return res.sendStatus(401)}});
 const instructor=(req,res,next)=>req.user.role==='instructor'?next():res.sendStatus(403);
 const paid=(req,res,next)=>req.user.plan==='free'?res.status(403).json({error:'Enroll to access paid lessons'}):next();
 const parse=(schema,body)=>{const v=schema.safeParse(body);if(!v.success){const e=new Error('Invalid input');e.status=400;throw e}return v.data};
 const foundingCohort = 'cohort-1';
+const applicationReviewStatus = z.enum(['pending', 'contacted', 'accepted', 'waitlisted', 'declined']);
+const cohortCalendarDate = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit',
+});
+const dueFollowUpDates = () => ({ $gte: '0001-01-01', $lte: cohortCalendarDate.format(new Date()) });
+const literalSearch = value => ({ $regex: value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' });
 const applicationInput = z.object({
   name: z.string().trim().min(2).max(80),
   email: z.string().trim().email().max(200).transform(email => email.toLowerCase()),
@@ -166,18 +181,299 @@ app.post('/api/cohort-applications', applicationRateLimit, wrap(async (req, res)
 }));
 app.get('/api/instructor/cohort-applications', auth, instructor, wrap(async (req, res) => {
   const page = parse(z.coerce.number().int().min(1).max(10000), req.query.page ?? 1);
+  const status = parse(applicationReviewStatus.optional(), req.query.status);
+  const search = parse(z.string().trim().max(200), req.query.q ?? '');
+  const followUp = parse(z.enum(['missing', 'due', 'upcoming']).optional(), req.query.followUp);
+  const hasScheduledDates = followUp === 'due' || followUp === 'upcoming';
+  const order = parse(
+    z.enum(['newest', 'oldest', 'due']).refine(value => value !== 'due' || hasScheduledDates),
+    req.query.order ?? (hasScheduledDates ? 'due' : 'newest'),
+  );
+  const direction = order === 'oldest' ? 1 : -1;
+  const sort = order === 'due'
+    ? { followUpDueDate: 1, createdAt: 1, _id: 1 }
+    : { createdAt: direction, _id: direction };
   const pageSize = 20;
-  const filter = { cohort: foundingCohort };
-  const [applications, total] = await Promise.all([
-    CohortApplication.find(filter).sort({ createdAt: -1, _id: -1 })
+  const matches = { cohort: foundingCohort };
+  if (followUp === 'missing') matches.lastFollowUpAt = null;
+  if (followUp === 'due') matches.followUpDueDate = dueFollowUpDates();
+  if (followUp === 'upcoming') matches.followUpDueDate = { $gt: cohortCalendarDate.format(new Date()) };
+  if (search) {
+    const match = literalSearch(search);
+    matches.$or = [{ name: match }, { email: match }, { github: match }];
+  }
+  const filter = { ...matches };
+  if (status) filter.reviewStatus = status === 'pending' ? { $in: ['pending', null] } : status;
+  const [applications, counts] = await Promise.all([
+    CohortApplication.find(filter).sort(sort)
       .skip((page - 1) * pageSize).limit(pageSize).select('-__v -cohort -updatedAt').lean(),
-    CohortApplication.countDocuments(filter),
+    CohortApplication.aggregate([
+      { $match: matches },
+      { $group: { _id: { $ifNull: ['$reviewStatus', 'pending'] }, count: { $sum: 1 } } },
+    ]),
   ]);
-  res.set('Cache-Control', 'private, no-store').json({ applications, total, pageSize });
+  const statusCounts = Object.fromEntries(counts.map(({ _id, count }) => [_id, count]));
+  const total = status ? (statusCounts[status] ?? 0) : counts.reduce((sum, row) => sum + row.count, 0);
+  res.set('Cache-Control', 'private, no-store').json({ applications, total, pageSize, statusCounts });
+}));
+app.patch('/api/instructor/cohort-applications/:id', auth, instructor, wrap(async (req, res) => {
+  if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.sendStatus(400);
+  const { recordFollowUp, ...changes } = parse(z.object({
+    reviewStatus: applicationReviewStatus.optional(),
+    reviewNotes: z.string().trim().max(2000).optional(),
+    followUpDueDate: z.iso.date().nullable().optional(),
+    recordFollowUp: z.literal(true).optional(),
+  }).refine(value => Object.keys(value).length > 0)
+    .refine(value => !value.recordFollowUp || value.followUpDueDate === undefined), req.body);
+  let update = { $set: changes };
+  if (recordFollowUp || changes.reviewStatus !== undefined) {
+    // Record history using the current stored fields in the same atomic update.
+    const fields = Object.fromEntries(Object.entries(changes).map(([key, value]) => [key, { $literal: value }]));
+    if (recordFollowUp) {
+      fields.followUpDueDate = null;
+      fields.lastFollowUpAt = '$$NOW';
+      fields.previousFollowUps = {
+        $concatArrays: [
+          { $cond: [{ $ifNull: ['$lastFollowUpAt', false] }, ['$lastFollowUpAt'], []] },
+          { $ifNull: ['$previousFollowUps', []] },
+        ],
+      };
+    }
+    if (changes.reviewStatus !== undefined) {
+      const previousStatus = { $ifNull: ['$reviewStatus', 'pending'] };
+      const history = { $ifNull: ['$reviewStatusHistory', []] };
+      fields.reviewStatusHistory = {
+        $cond: [
+          { $eq: [previousStatus, changes.reviewStatus] },
+          history,
+          { $concatArrays: [[{ from: previousStatus, to: changes.reviewStatus, changedAt: '$$NOW' }], history] },
+        ],
+      };
+    }
+    update = [{ $set: fields }];
+  }
+  const application = await CohortApplication.findOneAndUpdate(
+    { _id: req.params.id, cohort: foundingCohort },
+    update,
+    { new: true, runValidators: true },
+  ).select('-__v -cohort -updatedAt').lean();
+  if (!application) return res.sendStatus(404);
+  res.set('Cache-Control', 'private, no-store').json(application);
 }));
 const authSchema=z.object({email:z.string().email().max(200),password:z.string().min(8).max(128)});
-app.post('/api/auth/register',csrf,wrap(async(req,res)=>{const d=parse(authSchema.extend({name:z.string().trim().min(2).max(80)}),req.body);const email=d.email.toLowerCase();if(await User.exists({email}))return res.status(409).json({error:'Account already exists'});const user=await User.create({name:d.name,email,passwordHash:await bcrypt.hash(d.password,12)});issue(res,user)}));
-app.post('/api/auth/login',csrf,wrap(async(req,res)=>{const d=parse(authSchema,req.body);const user=await User.findOne({email:d.email.toLowerCase()});if(!user||!await bcrypt.compare(d.password,user.passwordHash))return res.status(401).json({error:'Incorrect email or password'});issue(res,user)}));
+const newPasswordSchema = authSchema.shape.password.refine(value => Buffer.byteLength(value) <= 72);
+const fingerprint = token => createHash('sha256').update(token).digest('hex');
+function newVerification() {
+  const token = randomBytes(32).toString('hex');
+  const now = Date.now();
+  return {
+    token,
+    fields: {
+      emailVerificationHash: fingerprint(token),
+      emailVerificationExpiresAt: new Date(now + verificationLifetime),
+      emailVerificationSentAt: new Date(now),
+    },
+  };
+}
+
+async function deliverVerification(res, user, token) {
+  try {
+    await sendAccountEmail(user.email, 'verification', token);
+  } catch {
+    await User.updateOne({ _id: user._id, emailVerificationHash: fingerprint(token) }, { $unset: { emailVerificationSentAt: 1 } });
+    return res.status(503).json({ error: 'Email delivery failed. Try sending another verification email.', code: 'verification-delivery-failed' });
+  }
+  return res.status(202).json({ verificationRequired: true, resendAfterSeconds: verificationWait(user) });
+}
+
+app.post('/api/auth/register', wrap(async (req, res) => {
+  const values = parse(authSchema.extend({ name: z.string().trim().min(2).max(80) }), req.body);
+  if (!sendAccountEmail) return res.status(503).json({ error: 'Account email delivery is not configured.' });
+  const email = values.email.toLowerCase();
+  const verification = newVerification();
+  let user;
+  try {
+    user = await User.create({
+      name: values.name, email, passwordHash: await bcrypt.hash(values.password, 12), ...verification.fields,
+    });
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    return res.status(409).json({ error: 'Account already exists. Sign in to continue.' });
+  }
+  return deliverVerification(res, user, verification.token);
+}));
+
+app.post('/api/auth/login', wrap(async (req, res) => {
+  const values = parse(authSchema, req.body);
+  const user = await User.findOne({ email: values.email.toLowerCase() });
+  if (!user || !await bcrypt.compare(values.password, user.passwordHash)) return res.status(401).json({ error: 'Incorrect email or password' });
+  if (!canSignIn(user)) return verificationRequired(res, user);
+  const signedIn = await User.findOneAndUpdate({ _id: user.id, passwordHash: user.passwordHash }, [{
+    $set: {
+      previousSignInAt: { $ifNull: ['$lastSignInAt', null] },
+      lastSignInAt: '$$NOW',
+      recentSignIns: { $slice: [{ $concatArrays: [
+        ['$$NOW'],
+        { $ifNull: ['$recentSignIns', { $filter: {
+          input: [{ $ifNull: ['$lastSignInAt', null] }, { $ifNull: ['$previousSignInAt', null] }],
+          as: 'date',
+          cond: { $ne: ['$$date', null] },
+        } }] },
+      ] }, 5] },
+    },
+  }], { new: true });
+  if (!signedIn) return res.status(401).json({ error: 'Incorrect email or password' });
+  if (signedIn.signInAlerts) await sendSecurityNotice(signedIn, 'signInAlert');
+  issue(res, signedIn);
+}));
+
+async function resendVerification(res, user) {
+  if (user.emailVerifiedAt) return res.json({ verificationRequired: false });
+  if (!sendAccountEmail) return res.status(503).json({ error: 'Account email delivery is not configured.' });
+  const verification = newVerification();
+  const updated = await User.findOneAndUpdate({
+    _id: user._id,
+    emailVerifiedAt: null,
+    $or: [{ emailVerificationSentAt: { $exists: false } }, { emailVerificationSentAt: { $lte: new Date(Date.now() - verificationCooldown) } }],
+  }, { $set: verification.fields }, { new: true });
+  if (!updated) {
+    const latest = await User.findById(user.id).select('emailVerifiedAt emailVerificationSentAt').lean();
+    if (latest?.emailVerifiedAt) return res.json({ verificationRequired: false });
+    const resendAfterSeconds = Math.max(1, latest ? verificationWait(latest) : 0);
+    return res.set('Retry-After', String(resendAfterSeconds)).status(429).json({
+      error: 'Please wait before requesting another verification email.', resendAfterSeconds,
+    });
+  }
+  return deliverVerification(res, updated, verification.token);
+}
+
+app.post('/api/auth/resend-verification', wrap(async (req, res) => {
+  const values = parse(authSchema, req.body);
+  const user = await User.findOne({ email: values.email.toLowerCase() });
+  if (!user || !await bcrypt.compare(values.password, user.passwordHash)) return res.status(401).json({ error: 'Incorrect email or password' });
+  return resendVerification(res, user);
+}));
+
+app.post('/api/auth/verify-email', wrap(async (req, res) => {
+  const { token, password } = parse(z.object({
+    token: z.string().regex(/^[a-f0-9]{64}$/), password: authSchema.shape.password,
+  }), req.body);
+  const filter = { emailVerificationHash: fingerprint(token), emailVerifiedAt: null };
+  const user = await User.findOne({ ...filter, emailVerificationExpiresAt: { $gt: new Date() } });
+  if (!user) return res.status(400).json({ error: 'This link has expired or was already used. Sign in to request a new one.' });
+  if (!await bcrypt.compare(password, user.passwordHash)) return res.status(401).json({ error: 'Incorrect Academy password' });
+  const verified = await User.updateOne({ ...filter, emailVerificationExpiresAt: { $gt: new Date() } }, {
+    $set: { emailVerifiedAt: new Date() },
+    $unset: { emailVerificationHash: 1, emailVerificationExpiresAt: 1, emailVerificationSentAt: 1 },
+  });
+  if (!verified.modifiedCount) return res.status(400).json({ error: 'This link has expired or was already used. Sign in to request a new one.' });
+  res.set('Cache-Control', 'private, no-store').json({ verified: true, email: user.email });
+}));
+app.post('/api/auth/forgot-password', wrap(async (req, res) => {
+  const { email } = parse(authSchema.pick({ email: true }), req.body);
+  if (!sendAccountEmail) return res.status(503).json({ error: 'Account email delivery is not configured.' });
+  const token = randomBytes(32).toString('hex');
+  const hash = fingerprint(token);
+  const now = Date.now();
+  const user = await User.findOneAndUpdate({
+    email: email.toLowerCase(),
+    emailVerifiedAt: { $type: 'date' },
+    $or: [{ passwordResetSentAt: { $exists: false } }, { passwordResetSentAt: { $lte: new Date(now - 60000) } }],
+  }, { $set: {
+    passwordResetHash: hash,
+    passwordResetExpiresAt: new Date(now + passwordResetLifetime),
+    passwordResetSentAt: new Date(now),
+  } }, { new: true }).select('email').lean();
+  if (user) {
+    try {
+      await sendAccountEmail(user.email, 'passwordReset', token);
+    } catch {
+      await User.updateOne({ _id: user._id, passwordResetHash: hash }, { $unset: { passwordResetSentAt: 1 } });
+      console.error('Academy password reset email delivery failed');
+    }
+  }
+  res.status(202).json({ accepted: true });
+}));
+
+async function sendSecurityNotice(user, kind) {
+  if (!sendAccountEmail || !user.emailVerifiedAt) return;
+  try {
+    await sendAccountEmail(user.email, kind);
+  } catch {
+    console.error('Academy security email could not be delivered');
+  }
+}
+
+app.post('/api/auth/reset-password', wrap(async (req, res) => {
+  const { token, password } = parse(z.object({
+    token: z.string().regex(/^[a-f0-9]{64}$/),
+    password: newPasswordSchema,
+  }), req.body);
+  const filter = {
+    passwordResetHash: fingerprint(token),
+    passwordResetExpiresAt: { $gt: new Date() },
+    emailVerifiedAt: { $type: 'date' },
+  };
+  if (!await User.exists(filter)) return res.status(400).json({ error: 'This reset link has expired or was already used.' });
+  const passwordHash = await bcrypt.hash(password, 12);
+  const saved = await User.findOneAndUpdate({ ...filter, passwordResetExpiresAt: { $gt: new Date() } }, {
+    $set: { passwordHash },
+    $inc: { sessionVersion: 1 },
+    $currentDate: { passwordChangedAt: true },
+    $unset: { passwordResetHash: 1, passwordResetExpiresAt: 1, passwordResetSentAt: 1 },
+  }, { new: true }).select('email emailVerifiedAt').lean();
+  if (!saved) return res.status(400).json({ error: 'This reset link has expired or was already used.' });
+  await sendSecurityNotice(saved, 'passwordChanged');
+  res.json({ reset: true });
+}));
+const accountSecurityLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false });
+app.post('/api/account/verify-email', accountSecurityLimit, auth, wrap(async (req, res) => {
+  return resendVerification(res, req.user);
+}));
+app.patch('/api/account/sign-in-alerts', accountSecurityLimit, auth, wrap(async (req, res) => {
+  const { enabled } = parse(z.object({ enabled: z.boolean() }), req.body);
+  if (!req.user.emailVerifiedAt) return res.status(403).json({ error: 'Verify your email to receive sign-in alerts.' });
+  if (enabled && !sendAccountEmail) return res.status(503).json({ error: 'Account email delivery is not configured.' });
+  const user = await User.findByIdAndUpdate(req.user.id, { $set: { signInAlerts: enabled } }, { new: true });
+  if (!user) return res.sendStatus(401);
+  res.set('Cache-Control', 'private, no-store').json({ user: safeUser(user) });
+}));
+app.post('/api/account/password', accountSecurityLimit, auth, wrap(async (req, res) => {
+  const { currentPassword, newPassword } = parse(z.object({
+    currentPassword: authSchema.shape.password,
+    newPassword: newPasswordSchema,
+  }), req.body);
+  if (!await bcrypt.compare(currentPassword, req.user.passwordHash)) {
+    return res.status(400).json({ error: 'Incorrect current password.' });
+  }
+  if (await bcrypt.compare(newPassword, req.user.passwordHash)) {
+    return res.status(400).json({ error: 'Choose a password different from your current one.' });
+  }
+  const saved = await User.findOneAndUpdate({ _id: req.user.id, passwordHash: req.user.passwordHash }, {
+    $set: { passwordHash: await bcrypt.hash(newPassword, 12) },
+    $inc: { sessionVersion: 1 },
+    $currentDate: { passwordChangedAt: true },
+    $unset: { passwordResetHash: 1, passwordResetExpiresAt: 1, passwordResetSentAt: 1 },
+  }, { new: true });
+  if (!saved) return res.status(409).json({ error: 'Your password changed in another session. Sign in again.' });
+  await sendSecurityNotice(saved, 'passwordChanged');
+  res.set('Cache-Control', 'private, no-store');
+  issue(res, saved);
+}));
+app.post('/api/account/revoke-other-sessions', accountSecurityLimit, auth, wrap(async (req, res) => {
+  const { currentPassword } = parse(z.object({ currentPassword: authSchema.shape.password }), req.body);
+  if (!await bcrypt.compare(currentPassword, req.user.passwordHash)) {
+    return res.status(400).json({ error: 'Incorrect current password.' });
+  }
+  const saved = await User.findOneAndUpdate({
+    _id: req.user.id,
+    passwordHash: req.user.passwordHash,
+    $expr: { $eq: [{ $ifNull: ['$sessionVersion', 0] }, req.user.sessionVersion ?? 0] },
+  }, { $inc: { sessionVersion: 1 }, $currentDate: { otherSessionsRevokedAt: true } }, { new: true });
+  if (!saved) return res.status(409).json({ error: 'Your session changed. Sign in again.' });
+  res.set('Cache-Control', 'private, no-store');
+  issue(res, saved);
+}));
 app.post('/api/auth/logout',(req,res)=>{setSessionCookies(res,randomBytes(32).toString('hex'));res.json({ok:true})});
 app.get('/api/auth/me',auth,(req,res)=>res.json({user:safeUser(req.user)}));
 app.get('/api/curriculum',(req,res)=>res.json(curriculum.map(([title,project],i)=>({week:i+1,title,project}))));
@@ -191,11 +487,39 @@ app.get('/api/lessons/week-8/starter', auth, paid, (req, res) => {
   res.download(capstoneStarter, 'week-8-mern-task-tracker.zip');
 });
 app.get('/api/progress',auth,wrap(async(req,res)=>res.json(await Progress.find({user:req.user.id}).lean())));
+const capstoneCheck = z.enum(taskFlowLabs[8].checks);
+const capstoneChecklistChange = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('import'), checks: z.array(capstoneCheck).max(taskFlowLabs[8].checks.length) }),
+  z.object({ action: z.literal('toggle'), check: capstoneCheck, checked: z.boolean() }),
+]);
+app.get('/api/progress/week-8/checklist', auth, paid, wrap(async (req, res) => {
+  const progress = await Progress.findOne({ user: req.user.id, week: 8 }).select('capstoneChecks').lean();
+  res.set('Cache-Control', 'private, no-store').json({ checks: progress?.capstoneChecks ?? [] });
+}));
+app.patch('/api/progress/week-8/checklist', auth, paid, wrap(async (req, res) => {
+  const change = parse(capstoneChecklistChange, req.body);
+  const filter = { user: req.user.id, week: 8 };
+  const update = change.action === 'import'
+    ? [{ $set: {
+      completed: { $ifNull: ['$completed', false] },
+      capstoneChecks: { $ifNull: ['$capstoneChecks', { $literal: [...new Set(change.checks)] }] },
+    } }]
+    : { [change.checked ? '$addToSet' : '$pull']: { capstoneChecks: change.check } };
+  const save = () => Progress.findOneAndUpdate(filter, update, { new: true, upsert: true }).select('capstoneChecks').lean();
+  let progress;
+  try {
+    progress = await save();
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    progress = await save();
+  }
+  res.set('Cache-Control', 'private, no-store').json({ checks: progress.capstoneChecks ?? [] });
+}));
 app.put('/api/progress/:week',auth,paid,wrap(async(req,res)=>{const week=Number(req.params.week);if(!Number.isInteger(week)||week<1||week>8)return res.sendStatus(400);const {completed}=parse(z.object({completed:z.boolean()}),req.body);const doc=await Progress.findOneAndUpdate({user:req.user.id,week},{$set:{completed}},{upsert:true,new:true,runValidators:true});res.json(doc)}));
 app.get('/api/cohorts',wrap(async(req,res)=>{const cohorts=await Cohort.find().sort({startDate:1}).lean();const results=cohorts.map(c=>({...c,meetingUrl:undefined}));res.json(results)}));
 app.post('/api/cohorts/:id/join',auth,wrap(async(req,res)=>{if(req.user.plan!=='mentored')return res.status(403).json({error:'Mentorship plan required'});const cohort=await Cohort.findById(req.params.id);if(!cohort)return res.sendStatus(404);if(await Seat.exists({cohort:cohort.id,user:req.user.id}))return res.json({ok:true});const reserved=await Cohort.findOneAndUpdate({_id:cohort.id,$expr:{$lt:['$filled','$capacity']}},{$inc:{filled:1}},{new:true});if(!reserved)return res.status(409).json({error:'Cohort is full'});try{await Seat.create({cohort:cohort.id,user:req.user.id});res.json({ok:true})}catch(e){await Cohort.updateOne({_id:cohort.id},{$inc:{filled:-1}});if(e.code===11000)return res.json({ok:true});throw e}}));
 app.get('/api/my-classes',auth,wrap(async(req,res)=>{const seats=await Seat.find({user:req.user.id}).populate('cohort');res.json(seats.map(s=>({id:s.cohort.id,name:s.cohort.name,startDate:s.cohort.startDate,meetingUrl:s.cohort.meetingUrl,sessionDays:s.cohort.sessionDays,sessionMinutes:s.cohort.sessionMinutes,sessions:s.cohort.sessions,timezone:s.cohort.timezone})))}));
-app.post('/api/submissions',auth,paid,wrap(async(req,res)=>{const d=parse(z.object({week:z.number().int().min(1).max(8),url:z.string().url().max(500).refine(x=>x.startsWith('https://'),'Use HTTPS'),notes:z.string().max(3000).default('')}),req.body);res.status(201).json(await Submission.create({...d,user:req.user.id}))}));
+app.post('/api/submissions',auth,paid,wrap(async(req,res)=>{const d=parse(z.object({week:z.number().int().min(1).max(8),url:z.string().trim().max(500).url().refine(value=>{try{const parsed=new URL(value);return parsed.protocol==='https:'&&!parsed.username&&!parsed.password&&Boolean(parsed.hostname)}catch{return false}},'Use a valid HTTPS link without embedded login credentials.' ).transform(value=>new URL(value).href),notes:z.string().max(3000).default('')}),req.body);res.status(201).json(await Submission.create({...d,user:req.user.id}))}));
 app.get('/api/submissions',auth,wrap(async(req,res)=>{
   if (req.user.role === 'instructor') {
     const page = Number(req.query.page ?? 1);
@@ -205,7 +529,7 @@ app.get('/api/submissions',auth,wrap(async(req,res)=>{
     const pageSize = 100;
     const [submissions, total] = await Promise.all([
       Submission.find()
-        .sort({status:-1,createdAt:-1,_id:-1})
+        .sort({flaggedForFollowUp:-1,status:-1,createdAt:-1,_id:-1})
         .skip((page - 1) * pageSize)
         .limit(pageSize)
         .populate('user','name email')
@@ -215,27 +539,93 @@ app.get('/api/submissions',auth,wrap(async(req,res)=>{
     res.set('Cache-Control', 'private, no-store');
     return res.json({ submissions, total, page, pageSize });
   }
-  res.json(await Submission.find({user:req.user.id}).sort({createdAt:-1}).limit(100).lean());
+  res.json(await Submission.find({user:req.user.id}).select('-flaggedForFollowUp').sort({createdAt:-1}).limit(100).lean());
 }));
-app.get('/api/instructor/stats',auth,instructor,wrap(async(req,res)=>res.json({students:await User.countDocuments({role:'student'}),mentored:await User.countDocuments({plan:'mentored'}),submissions:await Submission.countDocuments({status:'submitted'}),cohorts:await Cohort.countDocuments()})));
+app.get('/api/instructor/stats', auth, instructor, wrap(async (req, res) => {
+  const [students, mentored, submissions, cohorts, dueFollowUps] = await Promise.all([
+    User.countDocuments({ role: 'student' }),
+    User.countDocuments({ plan: 'mentored' }),
+    Submission.countDocuments({ status: 'submitted' }),
+    Cohort.countDocuments(),
+    CohortApplication.countDocuments({ cohort: foundingCohort, followUpDueDate: dueFollowUpDates() }),
+  ]);
+  res.set('Cache-Control', 'private, no-store').json({ students, mentored, submissions, cohorts, dueFollowUps });
+}));
 app.get('/api/instructor/student-progress', auth, instructor, wrap(async (req, res) => {
-  const limit = 25;
-  const enrolled = { role: 'student', plan: { $in: ['self', 'mentored'] } };
-  const [students, total] = await Promise.all([
-    User.find(enrolled).sort({ createdAt: -1, _id: -1 }).limit(limit).select('name email plan').lean(),
-    User.countDocuments(enrolled),
+  const { page, q, plan, capstoneStatus } = parse(z.object({
+    page: z.coerce.number().int().min(1).max(10000).default(1),
+    q: z.string().trim().max(200).default(''),
+    plan: z.enum(['self', 'mentored']).optional(),
+    capstoneStatus: z.enum(['none', 'submitted', 'reviewed']).optional(),
+  }), req.query);
+  const pageSize = 25;
+  const enrolled = { role: 'student', plan: plan ?? { $in: ['self', 'mentored'] } };
+  if (q) {
+    const match = literalSearch(q);
+    enrolled.$or = [{ name: match }, { email: match }];
+  }
+  const latestCapstone = [
+    { $lookup: {
+      from: Submission.collection.name,
+      localField: '_id',
+      foreignField: 'user',
+      pipeline: [
+        { $match: { week: 8 } },
+        { $sort: { createdAt: -1, _id: -1 } },
+        { $limit: 1 },
+        { $project: { status: 1 } },
+      ],
+      as: 'capstone',
+    } },
+    { $set: {
+      capstoneStatus: { $ifNull: [{ $first: '$capstone.status' }, 'none'] },
+      capstoneSubmissionId: { $ifNull: [{ $first: '$capstone._id' }, null] },
+    } },
+    { $unset: 'capstone' },
+  ];
+  const [{ students, count }] = await User.aggregate([
+    { $match: enrolled },
+    { $sort: { createdAt: -1, _id: -1 } },
+    { $project: { name: 1, email: 1, plan: 1 } },
+    ...(capstoneStatus ? [...latestCapstone, { $match: { capstoneStatus } }] : []),
+    { $facet: {
+      students: [
+        { $skip: (page - 1) * pageSize },
+        { $limit: pageSize },
+        ...(capstoneStatus ? [] : latestCapstone),
+      ],
+      count: [{ $count: 'total' }],
+    } },
   ]);
+  const studentIds = students.map(student => student._id);
   const counts = await Progress.aggregate([
-    { $match: { user: { $in: students.map(student => student._id) }, completed: true, week: { $in: [1, 2, 3, 4, 5, 6, 7, 8] } } },
-    { $group: { _id: '$user', weeks: { $addToSet: '$week' } } },
+      { $match: {
+        user: { $in: studentIds },
+        $or: [{ week: 8 }, { completed: true, week: { $in: [1, 2, 3, 4, 5, 6, 7] } }],
+      } },
+      { $group: {
+        _id: '$user',
+        weeks: { $addToSet: { $cond: ['$completed', '$week', null] } },
+        completedCapstoneChecks: { $max: { $cond: [
+          { $eq: ['$week', 8] },
+          { $size: { $setIntersection: [{ $ifNull: ['$capstoneChecks', []] }, { $literal: taskFlowLabs[8].checks }] } },
+          0,
+        ] } },
+      } },
   ]);
-  const completed = new Map(counts.map(({ _id, weeks }) => [String(_id), weeks.length]));
+  const progress = new Map(counts.map(entry => [String(entry._id), entry]));
   res.set('Cache-Control', 'private, no-store').json({
-    total,
-    students: students.map(student => ({
-      ...student,
-      completedWeeks: completed.get(String(student._id)) ?? 0,
-    })),
+    total: count[0]?.total ?? 0,
+    page,
+    pageSize,
+    students: students.map(student => {
+      const entry = progress.get(String(student._id));
+      return {
+        ...student,
+        completedWeeks: entry?.weeks.filter(week => week !== null).length ?? 0,
+        completedCapstoneChecks: entry?.completedCapstoneChecks ?? 0,
+      };
+    }),
   });
 }));
 function previousSubmission(instructorView) {
@@ -246,19 +636,25 @@ function previousSubmission(instructorView) {
     const current = await Submission.findOne(filter).select('user week createdAt').lean();
     if (!current) return res.sendStatus(404);
 
-    const previous = await Submission.findOne({
+    const [previous, older] = await Submission.find({
       user: current.user,
       week: current.week,
       $or: [
         { createdAt: { $lt: current.createdAt } },
         { createdAt: current.createdAt, _id: { $lt: current._id } },
       ],
-    }).sort({ createdAt: -1, _id: -1 }).select('url notes feedback status createdAt').lean();
-    res.set('Cache-Control', 'private, no-store').json({ previous });
+    }).sort({ createdAt: -1, _id: -1 }).limit(2).select('url notes feedback status createdAt').lean();
+    res.set('Cache-Control', 'private, no-store').json({ previous: previous ?? null, hasOlder: Boolean(older) });
   });
 }
 app.get('/api/submissions/:id/previous', auth, paid, previousSubmission(false));
 app.get('/api/instructor/submissions/:id/previous', auth, instructor, previousSubmission(true));
+app.get('/api/instructor/submissions/:id', auth, instructor, wrap(async (req, res) => {
+  if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.sendStatus(400);
+  const submission = await Submission.findById(req.params.id).populate('user', 'name email').lean();
+  if (!submission) return res.status(404).json({ error: 'Submission not found.' });
+  res.set('Cache-Control', 'private, no-store').json(submission);
+}));
 const lessonInput = z.object({
   week: z.number().int().min(1).max(8),
   title: z.string().trim().min(3).max(150),
@@ -281,7 +677,28 @@ app.put('/api/instructor/lessons/:id', auth, instructor, wrap(async (req, res) =
   res.json(lesson);
 }));
 app.post('/api/instructor/cohorts',auth,instructor,wrap(async(req,res)=>{const d=parse(z.object({name:z.string().min(3).max(100),startDate:z.coerce.date(),meetingUrl:z.union([z.literal(''),z.string().url()]).default(''),timezone:z.string().max(80).default('America/Chicago')}),req.body);res.status(201).json(await Cohort.create({...d,capacity:10,sessionDays:liveSessions.map(session => session.day),sessions:liveSessions}))}));
-app.patch('/api/instructor/submissions/:id',auth,instructor,wrap(async(req,res)=>{const d=parse(z.object({feedback:z.string().trim().min(1).max(3000)}),req.body);const doc=await Submission.findByIdAndUpdate(req.params.id,{$set:{...d,status:'reviewed'}},{new:true});if(!doc)return res.sendStatus(404);res.json(doc)}));
+app.patch('/api/instructor/submissions/:id', auth, instructor, wrap(async (req, res) => {
+  if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.sendStatus(400);
+  const { expectedFeedbackVersion, ...changes } = parse(z.object({
+    feedback: z.string().trim().min(1).max(3000).optional(),
+    flaggedForFollowUp: z.boolean().optional(),
+    expectedFeedbackVersion: z.number().int().nonnegative().optional(),
+  }).refine(value => value.feedback !== undefined || (value.flaggedForFollowUp !== undefined && value.expectedFeedbackVersion === undefined)), req.body);
+  const filter = { _id: req.params.id };
+  if (expectedFeedbackVersion === 0) filter.$or = [{ feedbackVersion: 0 }, { feedbackVersion: { $exists: false } }];
+  else if (expectedFeedbackVersion !== undefined) filter.feedbackVersion = expectedFeedbackVersion;
+  const update = changes.feedback === undefined
+    ? { $set: changes }
+    : { $set: { ...changes, status: 'reviewed' }, $inc: { feedbackVersion: 1 } };
+  const saved = await Submission.findOneAndUpdate(filter, update, { new: true });
+  if (saved) return res.json(saved);
+  const current = await Submission.findById(req.params.id).select('feedback feedbackVersion status').lean();
+  if (!current) return res.sendStatus(404);
+  res.set('Cache-Control', 'private, no-store').status(409).json({
+    error: 'Newer feedback was published.',
+    current,
+  });
+}));
 app.post('/api/payments/checkout',auth,wrap(async(req,res)=>{
   const {plan}=parse(z.object({plan:z.enum(['self','mentored'])}),req.body);
   const price=plan==='self'?process.env.STRIPE_PRICE_SELF:process.env.STRIPE_PRICE_MENTORED;

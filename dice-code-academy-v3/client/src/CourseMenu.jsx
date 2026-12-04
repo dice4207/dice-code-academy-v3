@@ -61,7 +61,7 @@ export default function CourseMenu() {
         <li><strong>Build and share.</strong> Open the matching weekly lab for instructions, then submit your GitHub or deployed project for feedback when enrolled.</li>
       </ol>
       <div className="actions">
-        <a className="button" href="#free">Start the first lesson</a>
+        <a className="button" href="#starter-path">Open the free course</a>
         <a className="button outline" href="#curriculum">See the eight-week roadmap</a>
       </div>
     </section>

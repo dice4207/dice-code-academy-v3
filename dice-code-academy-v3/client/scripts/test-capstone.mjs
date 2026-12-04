@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -10,6 +10,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { build, preview } from 'vite';
+import { taskFlowLabs } from '../src/taskFlowLabs.js';
 
 const mongoose = createRequire(new URL('../../server/package.json', import.meta.url))('mongoose');
 const Stripe = createRequire(new URL('../../server/package.json', import.meta.url))('stripe');
@@ -50,6 +51,8 @@ try {
   }
 
   const apiPort = await unusedPort();
+  const frontendPort = await unusedPort();
+  const emailOutbox = join(temp, 'email');
   const apiOrigin = 'http://127.0.0.1:' + apiPort;
   const api = start(process.execPath, ['src/index.js'], {
     cwd: new URL('../../server/', import.meta.url),
@@ -60,6 +63,9 @@ try {
       MONGODB_URI: mongoUri,
       JWT_SECRET: randomBytes(32).toString('hex'),
       PORT: String(apiPort),
+      PUBLIC_URL: 'http://127.0.0.1:' + frontendPort,
+      ACADEMY_EMAIL_OUTBOX: emailOutbox,
+      SENDGRID_API_KEY: '',
       STRIPE_SECRET_KEY: '',
       STRIPE_WEBHOOK_SECRET: 'whsec_academy_capstone_test_secret',
     },
@@ -76,7 +82,7 @@ try {
   await build({ build: { outDir } });
   frontend = await preview({
     build: { outDir },
-    preview: { host: '127.0.0.1', port: 0, proxy: { '/api': apiOrigin } },
+    preview: { host: '127.0.0.1', port: frontendPort, strictPort: true, proxy: { '/api': apiOrigin } },
   });
   const url = 'http://127.0.0.1:' + frontend.httpServer.address().port;
   browser = await chromium.launch({
@@ -95,11 +101,70 @@ try {
       data: { name, email: name.toLowerCase() + '@example.test', password: 'capstone-test-password' },
     });
     assert.equal(rejected.status(), 403, 'Registration without a CSRF header must be rejected');
-    const response = await page.request.post(url + '/api/auth/register', {
-      data: { name, email: name.toLowerCase() + '@example.test', password: 'capstone-test-password' },
-      headers: { 'X-CSRF-Token': csrfToken },
-    });
-    assert(response.ok(), 'Could not register ' + name);
+    const credentials = { email: name.toLowerCase() + '@example.test', password: 'capstone-test-password' };
+    if (name === 'Student') {
+      await page.clock.install();
+      await page.goto(url + '/#account');
+      await page.getByRole('button', { name: /New here/ }).click();
+      await page.getByLabel('Your name').fill(name);
+      await page.getByLabel('Email', { exact: true }).fill(credentials.email);
+      await page.getByLabel('Password', { exact: true }).fill(credentials.password);
+      await page.getByRole('button', { name: 'Create account', exact: true }).click();
+      await page.getByText('Check your email for a verification link.', { exact: false }).waitFor();
+      assert(await page.getByRole('button', { name: /^Resend available in \d+s$/ }).isDisabled());
+    } else {
+      const response = await mutate(page, 'POST', '/api/auth/register', { name, ...credentials });
+      assert.equal(response.status(), 202, 'Could not register ' + name);
+    }
+    const linkFor = async () => {
+      const messages = await Promise.all((await readdir(emailOutbox)).map(async file =>
+        JSON.parse(await readFile(join(emailOutbox, file), 'utf8'))));
+      return messages.filter(message => message.to === credentials.email).map(message => message.link);
+    };
+    const [link] = await linkFor();
+    assert(link, 'No verification message for ' + name);
+    if (name === 'Student') {
+      assert.equal((await mutate(page, 'POST', '/api/auth/login', credentials)).status(), 403);
+      assert.equal((await page.request.get(url + '/api/progress')).status(), 401);
+      assert.equal((await mutate(page, 'POST', '/api/auth/resend-verification', credentials)).status(), 429);
+      await mongoose.connection.collection('academyusers').updateOne({ email: credentials.email }, { $set: {
+        emailVerificationSentAt: new Date(0), emailVerificationExpiresAt: new Date(0),
+      } });
+      const expired = await mutate(page, 'POST', '/api/auth/verify-email', {
+        token: new URL(link).hash.split('/').at(-1), password: credentials.password,
+      });
+      assert.equal(expired.status(), 400);
+      await page.clock.fastForward(61000);
+      await Promise.all([
+        page.waitForResponse(response => response.url().endsWith('/api/auth/resend-verification') && response.status() === 202),
+        page.getByRole('button', { name: 'Resend verification email', exact: true }).click(),
+      ]);
+      const freshLink = (await linkFor()).find(candidate => candidate !== link);
+      assert(freshLink, 'Resend did not create a new link');
+      assert.equal(new URL(freshLink).origin, url);
+      await page.goto(freshLink);
+      assert.equal((await mutate(page, 'POST', '/api/auth/login', credentials)).status(), 403);
+      await page.getByLabel('Academy password').fill('wrong-password');
+      await page.getByRole('button', { name: 'Verify email', exact: true }).click();
+      await page.getByText('Incorrect Academy password', { exact: true }).waitFor();
+      await page.getByLabel('Academy password').fill(credentials.password);
+      await page.getByRole('button', { name: 'Verify email', exact: true }).click();
+      await page.getByText('Email verified. You can now sign in.', { exact: true }).waitFor();
+      const reused = await mutate(page, 'POST', '/api/auth/verify-email', {
+        token: new URL(freshLink).hash.split('/').at(-1), password: credentials.password,
+      });
+      assert.equal(reused.status(), 400);
+      await page.getByRole('link', { name: 'Go to sign in' }).click();
+      assert.equal(await page.getByLabel('Email', { exact: true }).inputValue(), credentials.email);
+      await page.waitForFunction(() => document.activeElement?.id === 'academy-password');
+    } else {
+      const verified = await mutate(page, 'POST', '/api/auth/verify-email', {
+        token: new URL(link).hash.split('/').at(-1), password: credentials.password,
+      });
+      assert.equal(verified.status(), 200);
+    }
+    const login = await mutate(page, 'POST', '/api/auth/login', credentials);
+    assert.equal(login.status(), 200, 'Could not sign in after verifying ' + name);
     return page;
   }
 
@@ -118,6 +183,8 @@ try {
   await register('Mentored', { width: 390, height: 844 });
   const free = await register('Free', { width: 390, height: 844 });
   const downloadPath = '/api/lessons/week-8/starter';
+  const checklistPath = '/api/progress/week-8/checklist';
+  assert.equal((await free.request.get(url + checklistPath)).status(), 403);
   assert.equal((await fetch(url + downloadPath, { headers: { Connection: 'close' }, signal: AbortSignal.timeout(10000) })).status, 401);
   assert.equal((await student.request.get(url + downloadPath)).status(), 403);
   const users = mongoose.connection.collection('academyusers');
@@ -236,21 +303,73 @@ try {
   }
   await student.goto(url);
   await student.getByRole('link', { name: 'Open Week 8', exact: true }).click();
+  const weekEight = student.locator('#course-week-8');
+  const checklistTotal = taskFlowLabs[8].checks.length;
+  await weekEight.getByText(`0 of ${checklistTotal} capstone checklist items checked`, { exact: true }).waitFor();
+  assert.equal(await weekEight.getByRole('link', { name: 'Download the MERN task tracker starter', exact: true }).getAttribute('href'), downloadPath);
+  const { user: studentAccount } = await (await student.request.get(url + '/api/auth/me')).json();
+  const checklistKey = 'dice-code-academy:capstone-checklist:' + studentAccount.id;
+  await student.evaluate(({ key, check }) => localStorage.setItem(key, JSON.stringify([check])), {
+    key: checklistKey, check: taskFlowLabs[8].checks[0],
+  });
+  await weekEight.getByRole('link', { name: 'Open Week 8 TaskFlow lab', exact: true }).click();
+  const checklist = student.locator('.capstone-checklist');
+  await checklist.waitFor();
+  const checklistItems = checklist.getByRole('checkbox');
+  const itemCount = await checklistItems.count();
+  assert(itemCount > 1, 'The capstone checklist is missing steps');
+  assert(await checklistItems.nth(0).isChecked(), 'Browser checklist did not migrate');
+  assert.equal(await student.evaluate(key => localStorage.getItem(key), checklistKey), null);
+  await checklistItems.nth(1).click();
+  await student.getByText(`2 of ${itemCount} items checked`, { exact: true }).waitFor();
+  await student.reload();
+  await student.getByText(`2 of ${itemCount} items checked`, { exact: true }).waitFor();
+  assert(await checklistItems.nth(0).isChecked());
+  assert(await checklistItems.nth(1).isChecked());
+  await checklistItems.nth(0).click();
+  await student.getByText(`1 of ${itemCount} items checked`, { exact: true }).waitFor();
+  const otherDevice = await browser.newPage({
+    storageState: { cookies: await student.context().cookies(), origins: [] },
+  });
+  await otherDevice.goto(url + '/#lesson/week-8-lab');
+  await otherDevice.getByText(`1 of ${itemCount} items checked`, { exact: true }).waitFor();
+  const otherItems = otherDevice.locator('.capstone-checklist').getByRole('checkbox');
+  assert.equal(await otherItems.nth(0).isChecked(), false);
+  assert(await otherItems.nth(1).isChecked());
+  await otherDevice.close();
+  const resources = student.getByRole('region', { name: 'Capstone resources', exact: true });
+  assert.equal(await resources.getByRole('link', { name: 'Open or print the progress worksheet' }).getAttribute('href'), '/course-progress-worksheet.html');
+  assert((await student.request.get(url + '/course-progress-worksheet.html')).ok(), 'Progress worksheet did not load');
   const [download] = await Promise.all([
     student.waitForEvent('download', { timeout: 15000 }),
-    student.getByRole('link', { name: 'Download the MERN task tracker starter' }).click(),
+    resources.getByRole('link', { name: 'Download the MERN task tracker starter' }).click(),
   ]);
   assert.deepEqual(await readFile(await download.path()), await readFile(new URL(
     '../../server/resources/week-8-mern-task-tracker.zip', import.meta.url,
   )));
+  await resources.getByRole('link', { name: 'Open capstone submission form', exact: true }).click();
+  const form = student.locator('.project-form');
+  await student.waitForURL('**/#submit-capstone');
+  await student.waitForFunction(() => document.activeElement?.id === 'project-url');
+  assert.equal(await form.getByLabel('Week', { exact: true }).inputValue(), '8');
+  const roadmapMeter = weekEight.getByRole('progressbar', { name: `1 of ${checklistTotal} capstone checklist items checked` });
+  assert.equal(await roadmapMeter.getAttribute('value'), '1');
   await student.getByRole('button', { name: 'Week 8 mark complete' }).click();
   const finish = student.getByRole('region', { name: 'All eight weeks complete' });
+  await finish.waitFor();
+  assert.equal(await roadmapMeter.getAttribute('value'), '1');
   await finish.getByRole('button', { name: 'Submit Week 8 capstone' }).click();
-  const form = student.locator('.project-form');
   await form.getByRole('textbox', { name: /GitHub/ }).fill('https://example.test/capstone');
   await form.getByLabel('Notes').fill('First submission');
   await form.getByRole('button', { name: 'Submit project' }).click();
   await finish.getByRole('link', { name: 'View capstone submission' }).waitFor();
+  await student.goto(url + '/#lesson/week-8-lab');
+  await resources.getByText('Your latest capstone submission is awaiting instructor review.').waitFor();
+  assert.equal(await resources.getByRole('link', { name: 'Open capstone submission form' }).count(), 0);
+  const pendingLink = resources.getByRole('link', { name: 'View capstone submission' });
+  const submissionHash = await pendingLink.getAttribute('href');
+  await pendingLink.click();
+  await student.waitForFunction(id => document.activeElement?.id === id, submissionHash.slice(1));
 
   await instructor.goto(url);
   const progressPath = '/api/instructor/student-progress';
@@ -259,32 +378,386 @@ try {
   const progress = instructor.getByRole('region', { name: 'Enrolled student progress' });
   const studentProgress = progress.getByRole('listitem').filter({ hasText: 'student@example.test' });
   await studentProgress.getByText('8 of 8 weeks complete').waitFor();
-  await progress.getByRole('listitem').filter({ hasText: 'mentored@example.test' }).getByText('0 of 8 weeks complete').waitFor();
+  await studentProgress.getByText(`1 of ${checklistTotal} capstone checklist items checked`, { exact: true }).waitFor();
+  const mentoredProgress = progress.getByRole('listitem').filter({ hasText: 'mentored@example.test' });
+  await mentoredProgress.getByText('0 of 8 weeks complete').waitFor();
+  await mentoredProgress.getByText(`0 of ${checklistTotal} capstone checklist items checked`, { exact: true }).waitFor();
   assert.equal(await progress.getByRole('listitem').count(), 2);
+  await studentProgress.getByText('Capstone · Awaiting review', { exact: true }).waitFor();
+  await mentoredProgress.getByText('Capstone · Not submitted', { exact: true }).waitFor();
+  const capstoneFilter = progress.getByLabel('Capstone status', { exact: true });
+  await capstoneFilter.selectOption('submitted');
+  assert.equal(await mentoredProgress.count(), 0);
   assert((await mutate(student, 'PUT', '/api/progress/8', { completed: false })).ok());
+  assert((await mutate(student, 'PATCH', checklistPath, {
+    action: 'toggle', check: taskFlowLabs[8].checks[0], checked: true,
+  })).ok());
   await progress.getByRole('button', { name: 'Refresh progress' }).click();
   await studentProgress.getByText('7 of 8 weeks complete').waitFor();
+  await studentProgress.getByText(`2 of ${checklistTotal} capstone checklist items checked`, { exact: true }).waitFor();
   assert((await mutate(student, 'PUT', '/api/progress/8', { completed: true })).ok());
   await instructor.getByLabel('Review week').selectOption('8');
   await instructor.getByLabel('Review status').selectOption('submitted');
+  await instructor.getByRole('article').filter({ hasText: 'First submission' }).waitFor();
+  const rosterSearch = progress.getByRole('searchbox', { name: 'Find a student' });
+  const rosterPlan = progress.getByLabel('Course plan', { exact: true });
+  await rosterPlan.selectOption('self');
+  await rosterSearch.fill('student@example.test');
+  await progress.getByRole('button', { name: 'Search students' }).click();
+  const openReview = studentProgress.getByRole('link', { name: 'Open capstone review' });
+  const reviewHash = await openReview.getAttribute('href');
+  const reviewId = reviewHash.split('/').at(-1);
+  const reviewPath = '/api/instructor/submissions/' + reviewId;
+  assert.equal((await student.request.get(url + reviewPath)).status(), 403);
+  assert.equal((await instructor.request.get(url + '/api/instructor/submissions/invalid')).status(), 400);
+  await openReview.click();
+  await instructor.waitForURL('**/' + reviewHash);
+  await instructor.getByRole('heading', { name: 'Submission review', exact: true }).waitFor();
   const review = instructor.getByRole('article').filter({ hasText: 'First submission' });
-  await review.getByLabel('Feedback').fill('Add keyboard testing.');
+  const feedbackField = review.getByLabel('Feedback');
+  await review.getByRole('button', { name: 'Use feedback outline' }).click();
+  await instructor.waitForFunction(() => document.activeElement?.matches('textarea[id^="feedback-"]'));
+  const outline = await feedbackField.inputValue();
+  assert.match(outline, /What works\s+What to improve\s+How to verify the revision/);
+  assert(await review.getByRole('button', { name: 'Save review' }).isDisabled());
+  assert.equal(await review.getByText('Preview student feedback', { exact: true }).count(), 0);
+  const feedbackText = outline.replace('What to improve\n', 'What to improve\nAdd keyboard testing.').trim()
+    + '\n\nCheck that <strong> is announced correctly.';
+  await feedbackField.fill(feedbackText);
+  await review.getByText('Feedback draft saved in this tab.', { exact: true }).waitFor();
+  await review.getByText(`${feedbackText.length} of 3000 characters`, { exact: true }).waitFor();
+  await review.getByText('Preview student feedback', { exact: true }).click();
+  const previewText = review.locator('details .project-feedback');
+  assert.equal(await previewText.locator('strong').count(), 1);
+  const expectedStudentFeedback = await previewText.textContent();
+  assert.equal(expectedStudentFeedback, 'Instructor feedback' + feedbackText);
+  assert.equal((await (await instructor.request.get(url + reviewPath)).json()).feedback, '');
+  await instructor.getByRole('link', { name: 'Back to student progress' }).click();
+  assert.equal(await instructor.getByRole('article').filter({ hasText: 'First submission' }).getByLabel('Feedback').inputValue(), feedbackText);
+  await openReview.click();
+  await instructor.waitForURL('**/' + reviewHash);
+  assert.equal(await feedbackField.inputValue(), feedbackText);
   await review.getByRole('button', { name: 'Save review' }).click();
+  await review.getByText('Feedback saved.', { exact: true }).waitFor();
+  await review.getByRole('button', { name: 'Discard feedback draft' }).waitFor({ state: 'hidden' });
+  const savedReview = await (await instructor.request.get(url + reviewPath)).json();
+  assert.equal(savedReview.feedback, feedbackText);
+  assert.equal(await review.getByRole('button', { name: 'Use feedback outline' }).count(), 0);
+  await instructor.getByRole('link', { name: 'Back to student progress' }).click();
+  await instructor.waitForFunction(() => document.activeElement?.id === 'instructor-progress-heading');
+  assert.equal(await rosterSearch.inputValue(), 'student@example.test');
+  assert.equal(await rosterPlan.inputValue(), 'self');
+  assert.equal(await capstoneFilter.inputValue(), 'submitted');
+  await instructor.getByLabel('Review week').selectOption('8');
+  await instructor.getByLabel('Review status').selectOption('submitted');
   await instructor.getByText('No submissions match these filters.').waitFor();
+  await capstoneFilter.selectOption('submitted');
+  await progress.getByText('No enrolled students match these filters.').waitFor();
+  await capstoneFilter.selectOption('reviewed');
+  await studentProgress.getByText('Capstone · Feedback ready', { exact: true }).waitFor();
+  await rosterPlan.selectOption('');
+  await progress.getByRole('button', { name: 'Clear search' }).click();
+  await studentProgress.getByText('Capstone · Feedback ready', { exact: true }).waitFor();
 
-  await student.reload();
-  await finish.getByRole('link', { name: 'Read capstone feedback' }).click();
+  await student.goto(url + '/#lesson/week-8-lab');
+  await resources.getByText('Your latest capstone feedback is ready.').waitFor();
+  assert.equal(await resources.getByRole('link', { name: 'Open capstone revision form' }).getAttribute('href'), '#submit-capstone');
+  await resources.getByRole('link', { name: 'Read capstone feedback' }).click();
+  await student.waitForFunction(id => document.activeElement?.id === id, submissionHash.slice(1));
   await student.getByText('Add keyboard testing.', { exact: false }).waitFor();
+  const actualFeedback = student.locator(submissionHash).locator('.project-feedback')
+    .filter({ hasText: 'Instructor feedback' });
+  assert.equal(await actualFeedback.textContent(), expectedStudentFeedback);
   await student.getByRole('button', { name: 'Start revision' }).click();
-  await form.getByRole('textbox', { name: /GitHub/ }).fill('https://example.test/revised');
+  await form.getByText('Review previous feedback', { exact: true }).click();
+  await form.getByText('Add keyboard testing.', { exact: false }).waitFor();
+  const revisionUrl = form.getByRole('textbox', { name: /GitHub/ });
+  const reuseUrl = form.getByRole('button', { name: 'Use previous project URL' });
+  assert.equal(await revisionUrl.inputValue(), '');
+  await reuseUrl.click();
+  assert.equal(await revisionUrl.inputValue(), 'https://example.test/capstone');
+  await student.waitForFunction(() => document.activeElement?.id === 'project-url');
+  await revisionUrl.fill('https://example.test/revised');
+  assert(await reuseUrl.isDisabled());
   await form.getByLabel('Notes').fill('Added keyboard testing');
+  const projectWeek = form.getByLabel('Week', { exact: true });
+  await projectWeek.selectOption('7');
+  assert.equal(await revisionUrl.inputValue(), '');
+  await form.getByLabel('Notes').fill('Keep this Week 7 draft');
+  await projectWeek.selectOption('8');
+  assert.equal(await revisionUrl.inputValue(), 'https://example.test/revised');
+  assert.equal(await form.getByLabel('Notes').inputValue(), 'Added keyboard testing');
+  await student.goto(url + '/#lesson/week-8-lab');
+  await resources.getByRole('link', { name: 'Open capstone revision form' }).click();
+  await form.getByText('Draft saved in this tab.', { exact: true }).waitFor();
+  await student.reload();
+  await form.getByRole('button', { name: 'Send revision' }).waitFor();
+  assert.equal(await revisionUrl.inputValue(), 'https://example.test/revised');
+  assert.equal(await form.getByLabel('Notes').inputValue(), 'Added keyboard testing');
   await form.getByRole('button', { name: 'Send revision' }).click();
   await finish.getByRole('link', { name: 'View capstone submission' }).waitFor();
+  assert.equal(await revisionUrl.inputValue(), '');
+  assert.equal(await form.getByLabel('Notes').inputValue(), '');
+  await projectWeek.selectOption('7');
+  assert.equal(await form.getByLabel('Notes').inputValue(), 'Keep this Week 7 draft');
   const revisionLink = finish.getByRole('link', { name: 'View capstone submission' });
   const revision = student.locator(await revisionLink.getAttribute('href'));
+  await mongoose.connection.collection('academysubmissions').insertOne({
+    user: new mongoose.Types.ObjectId(studentAccount.id),
+    week: 8,
+    url: 'https://example.test/earliest',
+    notes: 'Earliest draft',
+    feedback: 'Start with the API health check.',
+    status: 'reviewed',
+    createdAt: new Date('2020-01-01T12:00:00Z'),
+  });
   await revision.getByRole('button', { name: 'Show previous submission' }).click();
-  await revision.getByText('Add keyboard testing.', { exact: false }).waitFor();
+  const previousVersion = revision.getByRole('region', { name: 'Previous submission', exact: true });
+  const currentVersion = revision.getByRole('region', { name: 'Current submission', exact: true });
+  await previousVersion.getByText('Add keyboard testing.', { exact: false }).waitFor();
+  await previousVersion.getByText('First submission', { exact: false }).waitFor();
+  await currentVersion.getByText('Added keyboard testing', { exact: false }).waitFor();
+  assert.equal(await previousVersion.getByRole('link').getAttribute('href'), 'https://example.test/capstone');
+  assert.equal(await currentVersion.getByRole('link').getAttribute('href'), 'https://example.test/revised');
+  assert((await currentVersion.boundingBox()).y > (await previousVersion.boundingBox()).y);
+  const versions = revision.getByRole('navigation', { name: 'Submission versions' });
+  const olderVersion = versions.getByRole('button', { name: 'Older version' });
+  const newerVersion = versions.getByRole('button', { name: 'Newer version' });
+  assert(await newerVersion.isDisabled());
+  await olderVersion.click();
+  await versions.getByText('2 versions back', { exact: true }).waitFor();
+  await previousVersion.getByText('Earliest draft', { exact: false }).waitFor();
+  assert.equal(await previousVersion.getByRole('link').getAttribute('href'), 'https://example.test/earliest');
+  assert.equal(await currentVersion.getByRole('link').getAttribute('href'), 'https://example.test/revised');
+  assert(await olderVersion.isDisabled());
+  await newerVersion.click();
+  await previousVersion.getByText('First submission', { exact: false }).waitFor();
+  await progress.getByRole('button', { name: 'Refresh progress' }).click();
+  await progress.getByText('No enrolled students match these filters.').waitFor();
+  await capstoneFilter.selectOption('submitted');
+  await studentProgress.getByText('Capstone · Awaiting review', { exact: true }).waitFor();
+  await openReview.click();
+  const revisionReview = instructor.getByRole('article').filter({ hasText: 'Added keyboard testing' });
+  await revisionReview.getByRole('button', { name: 'Show previous submission' }).click();
+  const earlierReview = revisionReview.getByRole('region', { name: 'Previous submission', exact: true });
+  const latestReview = revisionReview.getByRole('region', { name: 'Current submission', exact: true });
+  await earlierReview.getByText('Add keyboard testing.', { exact: false }).waitFor();
+  assert((await latestReview.boundingBox()).x > (await earlierReview.boundingBox()).x);
+  await revisionReview.getByRole('button', { name: 'Older version' }).click();
+  await earlierReview.getByText('Earliest draft', { exact: false }).waitFor();
+  await revisionReview.getByRole('button', { name: 'Newer version' }).click();
+  await earlierReview.getByText('Add keyboard testing.', { exact: false }).waitFor();
+  await revisionReview.getByRole('button', { name: 'Flag for follow-up' }).click();
+  await instructor.getByRole('button', { name: 'Clear follow-up flag' }).waitFor();
+  assert.equal(await instructor.getByRole('region', { name: 'Current submission', exact: true })
+    .getByText('Added keyboard testing', { exact: false }).count(), 0);
+  await instructor.getByRole('button', { name: 'Clear follow-up flag' }).click();
+  await latestReview.getByText('Added keyboard testing', { exact: false }).waitFor();
+  await instructor.getByRole('link', { name: 'Back to student progress' }).click();
+  await studentProgress.getByText('Capstone · Awaiting review', { exact: true }).waitFor();
 
+  const rosterStart = Date.now() + 60000;
+  await users.insertMany(Array.from({ length: 25 }, (_, index) => ({
+    name: 'Roster fixture ' + index,
+    email: 'roster-' + index + '@example.test',
+    plan: 'mentored',
+    role: 'student',
+    createdAt: new Date(rosterStart + index),
+  })));
+  await capstoneFilter.selectOption('');
+  await progress.getByText('Showing 1–25 of 27 enrolled students.', { exact: true }).waitFor();
+  assert.equal(await studentProgress.count(), 0);
+  const rosterPages = progress.getByRole('navigation', { name: 'Student progress pages' });
+  await rosterPages.getByRole('button', { name: 'Next' }).click();
+  await progress.getByText('Showing 26–27 of 27 enrolled students.', { exact: true }).waitFor();
+  await studentProgress.waitFor();
+  await openReview.click();
+  await instructor.getByRole('heading', { name: 'Submission review', exact: true }).waitFor();
+  await instructor.getByRole('link', { name: 'Back to student progress' }).click();
+  await progress.getByText('Showing 26–27 of 27 enrolled students.', { exact: true }).waitFor();
+  await rosterPages.getByRole('button', { name: 'Previous' }).click();
+  await progress.getByText('Showing 1–25 of 27 enrolled students.', { exact: true }).waitFor();
+  await progress.getByRole('searchbox', { name: 'Find a student' }).fill('STUDENT@EXAMPLE.TEST');
+  await progress.getByRole('button', { name: 'Search students' }).click();
+  await progress.getByText('Showing 1 of 1 matching student.', { exact: true }).waitFor();
+  await studentProgress.waitFor();
+  await progress.getByLabel('Course plan', { exact: true }).selectOption('mentored');
+  await progress.getByText('No enrolled students match these filters.').waitFor();
+  await progress.getByRole('button', { name: 'Clear search' }).click();
+  await progress.getByText('Showing 1–25 of 26 matching students.', { exact: true }).waitFor();
+  await progress.getByLabel('Course plan', { exact: true }).selectOption('');
+  await capstoneFilter.selectOption('submitted');
+  await studentProgress.waitFor();
+  await openReview.click();
+  await instructor.getByRole('heading', { name: 'Submission review', exact: true }).waitFor();
+  const finalDraft = instructor.getByRole('article').filter({ hasText: 'Added keyboard testing' })
+    .getByLabel('Feedback', { exact: true });
+  await finalDraft.fill('Unfinished review notes');
+  await instructor.getByText('Feedback draft saved in this tab.', { exact: true }).waitFor();
+  await instructor.reload();
+  assert.equal(await finalDraft.inputValue(), 'Unfinished review notes');
+  await instructor.getByRole('button', { name: 'Discard feedback draft' }).click();
+  assert.equal(await finalDraft.inputValue(), '');
+  await instructor.reload();
+  assert.equal(await finalDraft.inputValue(), '');
+  const finalReviewPath = '/api/instructor/submissions/' + new URL(instructor.url()).hash.split('/').at(-1);
+  await finalDraft.fill('Feedback drafted before another review.');
+  const concurrentSave = await mutate(instructor, 'PATCH', finalReviewPath, {
+    feedback: 'Feedback published from a second review.', expectedFeedbackVersion: 0,
+  });
+  assert.equal(concurrentSave.status(), 200);
+  await instructor.getByRole('button', { name: 'Save review', exact: true }).click();
+  const conflict = instructor.getByRole('region', { name: 'Newer published feedback' });
+  await conflict.getByText('Feedback published from a second review.', { exact: false }).waitFor();
+  assert(await instructor.getByRole('button', { name: 'Update feedback' }).isDisabled());
+  assert.equal(await finalDraft.inputValue(), 'Feedback drafted before another review.');
+  await instructor.reload();
+  await conflict.waitFor();
+  await conflict.getByRole('button', { name: 'Keep editing my draft' }).click();
+  await finalDraft.fill('Updated feedback after checking the published review.');
+  await instructor.getByRole('button', { name: 'Update feedback' }).click();
+  await instructor.getByText('Feedback saved.', { exact: true }).waitFor();
+  const resolvedReview = await (await instructor.request.get(url + finalReviewPath)).json();
+  assert.equal(resolvedReview.feedback, 'Updated feedback after checking the published review.');
+  assert.equal(resolvedReview.feedbackVersion, 2);
+
+  await free.goto(url + '/#account');
+  await free.getByText('Security activity', { exact: true }).click();
+  const signInAlerts = free.getByRole('checkbox', { name: 'Email me about successful sign-ins' });
+  assert.equal(await signInAlerts.isChecked(), false);
+  await signInAlerts.click();
+  await free.getByRole('checkbox', { name: 'Email me about successful sign-ins', checked: true }).waitFor();
+  const recovery = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await recovery.goto(url + '/#account');
+  await recovery.getByRole('link', { name: 'Forgot password?' }).click();
+  const missingAccount = await mutate(recovery, 'POST', '/api/auth/forgot-password', { email: 'unknown@example.test' });
+  assert.equal(missingAccount.status(), 202);
+  await recovery.getByLabel('Email', { exact: true }).fill('free@example.test');
+  const [resetRequest] = await Promise.all([
+    recovery.waitForResponse(response => response.url().endsWith('/api/auth/forgot-password')),
+    recovery.getByRole('button', { name: 'Send password reset link' }).click(),
+  ]);
+  assert.equal(resetRequest.status(), 202);
+  assert.deepEqual(await resetRequest.json(), await missingAccount.json());
+  await recovery.getByText('If you have a verified Academy account', { exact: false }).waitFor();
+  const capturedEmails = await Promise.all((await readdir(emailOutbox)).map(async file =>
+    JSON.parse(await readFile(join(emailOutbox, file), 'utf8'))));
+  const resetLink = capturedEmails.find(message => message.to === 'free@example.test' &&
+    new URL(message.link).hash.startsWith('#reset-password/'))?.link;
+  assert(resetLink, 'No reset link was sent for the verified account');
+  assert.equal(new URL(resetLink).origin, url);
+  await recovery.goto(resetLink);
+  const newPassword = 'new-capstone-test-password';
+  await recovery.getByLabel('New password', { exact: true }).fill(newPassword);
+  const confirmPassword = recovery.getByLabel('Confirm new password', { exact: true });
+  await confirmPassword.fill('mismatched-password');
+  await recovery.getByRole('button', { name: 'Set new password' }).click();
+  await recovery.getByText('The passwords must match.', { exact: true }).waitFor();
+  await confirmPassword.fill(newPassword);
+  await recovery.getByRole('button', { name: 'Set new password' }).click();
+  await recovery.getByText('Password reset. Sign in with your new password.', { exact: true }).waitFor();
+  assert.equal((await free.request.get(url + '/api/auth/me')).status(), 401);
+  const reuse = await mutate(recovery, 'POST', '/api/auth/reset-password', {
+    token: new URL(resetLink).hash.split('/').at(-1), password: newPassword,
+  });
+  assert.equal(reuse.status(), 400);
+  await recovery.getByRole('link', { name: 'Go to sign in' }).click();
+  await recovery.getByLabel('Email', { exact: true }).fill('free@example.test');
+  const loginPassword = recovery.getByLabel('Password', { exact: true });
+  await loginPassword.fill('capstone-test-password');
+  await recovery.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await recovery.getByText('Incorrect email or password', { exact: true }).waitFor();
+  await loginPassword.fill(newPassword);
+  await recovery.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await recovery.getByRole('heading', { name: 'Welcome, Free.', exact: true }).waitFor();
+  await recovery.getByRole('link', { name: 'Open my free course', exact: true }).click();
+  await recovery.waitForURL('**/#starter-path');
+  await recovery.waitForFunction(() => document.activeElement?.id === 'starter-path');
+  await recovery.goto(url + '/#account');
+  await recovery.getByText('Security activity', { exact: true }).click();
+  const activity = recovery.locator('.security-activity');
+  const signInHistory = recovery.getByRole('list', { name: 'Recent successful sign-ins' }).locator('time');
+  assert.equal(await signInHistory.count(), 2);
+  const signInTime = signInHistory.nth(1);
+  const passwordTime = activity.locator('div').filter({ hasText: 'Last password change' }).locator('time');
+  const previousSignIn = await signInTime.getAttribute('datetime');
+  const resetAt = await passwordTime.getAttribute('datetime');
+  assert(Date.parse(await signInHistory.first().getAttribute('datetime')) >= Date.parse(resetAt));
+  assert(Date.parse(previousSignIn) <= Date.parse(resetAt));
+  const otherSession = await browser.newPage({
+    storageState: { cookies: await recovery.context().cookies(), origins: [] },
+  });
+  assert.equal((await otherSession.request.get(url + '/api/auth/me')).status(), 200);
+  await recovery.getByText('Change password', { exact: true }).click();
+  const changeForm = recovery.getByRole('form', { name: 'Change password', exact: true });
+  const currentPassword = changeForm.getByLabel('Current password', { exact: true });
+  const replacement = 'changed-capstone-test-password';
+  await currentPassword.fill('incorrect-password');
+  await changeForm.getByLabel('New password', { exact: true }).fill(replacement);
+  await changeForm.getByLabel('Confirm new password', { exact: true }).fill(replacement);
+  const savePassword = changeForm.getByRole('button', { name: 'Save new password' });
+  await savePassword.click();
+  await changeForm.getByText('Incorrect current password.', { exact: true }).waitFor();
+  await currentPassword.fill(newPassword);
+  await savePassword.click();
+  await changeForm.getByText('Password changed. Your other sessions were signed out.', { exact: true }).waitFor();
+  assert(Date.parse(await passwordTime.getAttribute('datetime')) > Date.parse(resetAt));
+  assert.equal(await signInTime.getAttribute('datetime'), previousSignIn);
+  assert.equal(await signInHistory.count(), 2);
+  assert.equal((await recovery.request.get(url + '/api/auth/me')).status(), 200);
+  assert.equal((await otherSession.request.get(url + '/api/auth/me')).status(), 401);
+  await otherSession.close();
+  const staleSession = await browser.newPage({
+    storageState: { cookies: await recovery.context().cookies(), origins: [] },
+  });
+  await recovery.getByText('Sign out other sessions', { exact: true }).click();
+  const sessionsForm = recovery.getByRole('form', { name: 'Sign out other sessions' });
+  await sessionsForm.getByLabel('Current password').fill(replacement);
+  await sessionsForm.getByRole('button', { name: 'End other sessions' }).click();
+  await sessionsForm.getByText('Your other sessions were signed out.', { exact: true }).waitFor();
+  const revokedAt = activity.locator('div').filter({ hasText: 'Other sessions last signed out' }).locator('time');
+  assert(Date.parse(await revokedAt.getAttribute('datetime')) >= Date.parse(await passwordTime.getAttribute('datetime')));
+  assert.equal((await recovery.request.get(url + '/api/auth/me')).status(), 200);
+  assert.equal((await staleSession.request.get(url + '/api/auth/me')).status(), 401);
+  await staleSession.close();
+  const securityEmails = await Promise.all((await readdir(emailOutbox)).map(async file =>
+    JSON.parse(await readFile(join(emailOutbox, file), 'utf8'))));
+  const notices = securityEmails.filter(message => message.subject === 'Your Dice Jones Code Academy password changed');
+  assert.equal(notices.length, 2);
+  for (const notice of notices) {
+    assert.equal(notice.to, 'free@example.test');
+    assert.equal(notice.link, undefined);
+    assert(!notice.text.includes(newPassword) && !notice.text.includes(replacement));
+  }
+  const signInNotices = securityEmails.filter(message => message.subject === 'New sign-in to Dice Jones Code Academy');
+  assert.equal(signInNotices.length, 1);
+  assert.equal(signInNotices[0].to, 'free@example.test');
+  const recoveryAlerts = recovery.getByRole('checkbox', { name: 'Email me about successful sign-ins' });
+  assert(await recoveryAlerts.isChecked());
+  await recoveryAlerts.click();
+  await recovery.getByRole('checkbox', { name: 'Email me about successful sign-ins', checked: false }).waitFor();
+  await users.updateOne({ email: 'instructor@example.test' }, { $unset: { emailVerifiedAt: 1 } });
+  await instructor.goto(url + '/#account');
+  await instructor.reload();
+  await instructor.getByText('Security activity', { exact: true }).click();
+  await instructor.getByText('Email verification pending · instructor@example.test', { exact: true }).waitFor();
+  const accountEmailsBefore = new Set(await readdir(emailOutbox));
+  await instructor.getByRole('button', { name: 'Send verification link' }).click();
+  await instructor.getByText('Check your email for a verification link.', { exact: true }).waitFor();
+  const newMessage = (await readdir(emailOutbox)).find(file => !accountEmailsBefore.has(file));
+  const instructorMessage = JSON.parse(await readFile(join(emailOutbox, newMessage), 'utf8'));
+  assert.equal(instructorMessage.to, 'instructor@example.test');
+  await instructor.goto(instructorMessage.link);
+  await instructor.getByLabel('Academy password').fill('capstone-test-password');
+  await instructor.getByRole('button', { name: 'Verify email', exact: true }).click();
+  await instructor.getByText('Email verified. Your account is ready.', { exact: true }).waitFor();
+  await instructor.getByRole('link', { name: 'Back to account' }).click();
+  await instructor.getByText('Security activity', { exact: true }).click();
+  await instructor.getByText('Email verified · instructor@example.test', { exact: true }).waitFor();
+  await instructor.getByRole('checkbox', { name: 'Email me about successful sign-ins' }).waitFor();
+  await recovery.close();
+  console.log('Password recovery passed, including one-time links and session revocation.');
+  console.log('Signed-in password change passed, including current-password checks and session rotation.');
   console.log('Capstone browser test passed, including supplemental lesson publishing and revision history.');
 } catch (error) {
   console.error(error);

@@ -90,8 +90,14 @@
 .launch-week label span span { display: block; color: #b5c2d4; margin-top: .2rem; }
 .launch-inbox { margin-top: 1.2rem; }
 .launch-inbox-heading { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
-.launch-applications li { border-top: 1px solid #334258; padding: .8rem 0; overflow-wrap: anywhere; }
+.launch-applications > li { border-top: 1px solid #334258; padding: .8rem 0; overflow-wrap: anywhere; }
 .launch-applications p { margin: .3rem 0; }
+.application-follow-up { align-items: center; margin-top: .6rem; }
+.follow-up-date { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), max-content)); align-items: end; gap: .5rem; margin: .6rem 0; }
+.follow-up-date .actions { margin-top: 0; }
+.application-notes { margin-top: .8rem; }
+.application-notes summary { cursor: pointer; }
+.application-notes form { margin-top: .6rem; }
 .launch-goal { white-space: pre-wrap; }
 @media (max-width: 740px) {
   .enroll-audiences, .enroll-demo-layout, .enroll-apply, .enroll-support ol { grid-template-columns: 1fr; }

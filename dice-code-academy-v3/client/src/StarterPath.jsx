@@ -77,7 +77,7 @@ export default function StarterPath() {
     return () => window.removeEventListener('hashchange', rememberCurrentStep);
   }, []);
 
-  return <section id="starter-path" className="section starter-path" aria-labelledby="starter-path-heading">
+  return <section id="starter-path" className="section starter-path" aria-labelledby="starter-path-heading" tabIndex={-1}>
     <h2 id="starter-path-heading">Free web development course</h2>
     <div className="starter-path-overview">
       <label htmlFor="starter-course-progress">{completedCount} of {steps.length} steps complete</label>

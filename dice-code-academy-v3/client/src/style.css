@@ -225,10 +225,18 @@ section[id] {
 }
 .course-anchor, #project-url { scroll-margin-top: 7rem; }
 .course-resume { margin-block: 1.5rem; }
+.account-security { margin-top: 1rem; }
+.account-security summary { cursor: pointer; }
+.account-security form { max-width: 28rem; margin-top: 1rem; }
+.security-activity { display: grid; gap: .75rem; margin-bottom: 0; }
+.security-activity dt { font-weight: 600; }
+.security-activity dd { margin: .25rem 0 0; }
+.capstone-roadmap-progress { display: grid; gap: .35rem; margin-block: .75rem; }
+.capstone-roadmap-progress progress { width: min(100%, 14rem); accent-color: #f5a543; }
 .course-week-actions { flex-shrink: 0; }
 .capstone-guide li + li { margin-top: .5rem; }
 .review:has(.capstone-guide) { width: min(100%, 30rem); }
-.weekrow .project-feedback { white-space: pre-wrap; overflow-wrap: anywhere; }
+.project-feedback { white-space: pre-wrap; overflow-wrap: anywhere; }
 .project-feedback strong { display: block; }
 .review-queue-filters {
   display: flex;
@@ -238,7 +246,11 @@ section[id] {
 .review-queue-filters label { flex: 1 1 14rem; min-width: 0; }
 .recent-feedback-list li + li { margin-top: .5rem; }
 .recent-feedback-list time { display: inline-block; margin-inline-start: .75rem; }
-.previous-submission { overflow-wrap: anywhere; }
+.submission-history { flex-basis: 100%; min-width: 0; }
+.submission-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; margin-top: .75rem; }
+.submission-comparison section { background: #1c2a3d; padding: .75rem; border-radius: 8px; overflow-wrap: anywhere; }
+.submission-comparison h4 { margin: 0 0 .5rem; }
+@media (max-width: 800px) { .submission-comparison { grid-template-columns: 1fr; } }
 .project-fields { display: grid; gap: 15px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .project-form { gap: 0; }
 .instructor-progress { margin-block: 1.5rem; }
@@ -293,6 +305,7 @@ section[id] {
 .course-menu-weeks strong span { color: #f5a543; }
 .cohort-schedule, .lab-exercises { padding-left: 1.4rem; }
 .cohort-schedule li, .lab-exercises li { margin-bottom: 1rem; }
+.capstone-checklist .check { align-items: baseline; gap: .6rem; }
 .cohort-schedule h2 { margin: 0; font-size: 1.2rem; }
 .cohort-schedule p { margin: .4rem 0; }
 .lesson-article .actions + details { margin-top: 1rem; }

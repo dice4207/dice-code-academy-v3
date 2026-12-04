@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { cohortSchedule } from './cohortSchedule.js';
 import { taskFlowLabs } from './taskFlowLabs.js';
 
@@ -137,7 +137,105 @@ export function TaskFlowOverview({ instructor }) {
   </main>;
 }
 
-export function TaskFlowLab({ week, instructor }) {
+function CapstoneSubmission({ api }) {
+  const [result, setResult] = useState(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    api('/submissions', { signal: controller.signal })
+      .then(submissions => setResult({ submission: submissions.find(item => item.week === 8) }))
+      .catch(() => {
+        if (!controller.signal.aborted) setResult({ error: true });
+      });
+    return () => controller.abort();
+  }, [api]);
+
+  if (!result) return <p role="status">Checking your capstone submission…</p>;
+  const { submission, error } = result;
+  if (submission?.status === 'submitted') return <>
+    <p>Your latest capstone submission is awaiting instructor review.</p>
+    <a className="button outline" href={'#submission-' + submission._id}>View capstone submission</a>
+  </>;
+  return <>
+    {error && <p role="status">Could not check your submission status.</p>}
+    {submission?.status === 'reviewed' && <p>Your latest capstone feedback is ready.</p>}
+    <div className="actions">
+      {submission?.status === 'reviewed' && <a className="button outline" href={'#submission-' + submission._id}>Read capstone feedback</a>}
+      <a className="button" href="#submit-capstone">
+        {submission?.status === 'reviewed' ? 'Open capstone revision form' : 'Open capstone submission form'}
+      </a>
+    </div>
+  </>;
+}
+
+function CapstoneChecklist({ checks, studentId, api }) {
+  const storageKey = 'dice-code-academy:capstone-checklist:' + studentId;
+  const path = '/progress/week-8/checklist';
+  const [completed, setCompleted] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function load() {
+      let legacy = [];
+      try {
+        const saved = JSON.parse(localStorage.getItem(storageKey) ?? '[]');
+        if (Array.isArray(saved)) legacy = checks.filter(check => saved.includes(check));
+      } catch { /* Account progress remains available without browser storage. */ }
+      const result = await api(path, legacy.length ? {
+        method: 'PATCH', body: JSON.stringify({ action: 'import', checks: legacy }), signal: controller.signal,
+      } : { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      setCompleted(checks.filter(check => result.checks.includes(check)));
+      if (legacy.length) {
+        try { localStorage.removeItem(storageKey); } catch { /* A later import leaves saved progress intact. */ }
+      }
+    }
+    load().catch(() => {
+      if (!controller.signal.aborted) setError('Could not load your checklist.');
+    });
+    return () => controller.abort();
+  }, [api, checks, path, retry, storageKey]);
+
+  async function toggle(check, checked) {
+    setSaving(true);
+    setError('');
+    try {
+      const result = await api(path, { method: 'PATCH', body: JSON.stringify({ action: 'toggle', check, checked }) });
+      setCompleted(checks.filter(item => result.checks.includes(item)));
+    } catch {
+      setError('Could not save that change. Try checking the item again.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (!completed) return error ? <div>
+    <p role="alert">{error}</p>
+    <button className="outline" type="button" onClick={() => {
+      setError('');
+      setRetry(attempt => attempt + 1);
+    }}>Retry checklist</button>
+  </div> : <p role="status">Loading your checklist…</p>;
+
+  return <div>
+    <p role="status">{completed.length} of {checks.length} items checked</p>
+    <ol className="lab-exercises capstone-checklist">
+      {checks.map(check => <li key={check}>
+        <label className="check">
+          <input type="checkbox" checked={completed.includes(check)} disabled={saving}
+            onChange={event => toggle(check, event.target.checked)} />
+          <span>{check}</span>
+        </label>
+      </li>)}
+    </ol>
+    <p className="mini">Checklist progress saves to your Academy account.</p>
+    {error && <p role="alert">{error}</p>}
+  </div>;
+}
+
+export function TaskFlowLab({ week, instructor, api, studentId }) {
   const lab = taskFlowLabs[week];
   const heading = usePageHeading(lab.title);
   const repo = 'https://github.com/dice4207/' + lab.name;
@@ -165,8 +263,18 @@ export function TaskFlowLab({ week, instructor }) {
         </div>
       </details>
       <h2>Lab checklist</h2>
-      <ol className="lab-exercises">{lab.checks.map(check => <li key={check}>{check}</li>)}</ol>
+      {week === 8 && !instructor
+        ? <CapstoneChecklist key={studentId} checks={lab.checks} studentId={studentId} api={api}/>
+        : <ol className="lab-exercises">{lab.checks.map(check => <li key={check}>{check}</li>)}</ol>}
       <p>Run <code>npm test</code>, then open a pull request into <code>main</code>. Complete the submission template and check the Autograde Submission result. Include your deployed URL when the lab calls for one.</p>
+      {week === 8 && <section aria-labelledby="capstone-resources">
+        <h2 id="capstone-resources">Capstone resources</h2>
+        <ul className="lesson-resources">
+          <li><a href="/course-progress-worksheet.html" target="_blank" rel="noreferrer">Open or print the progress worksheet</a></li>
+          <li><a href="/api/lessons/week-8/starter" download>Download the MERN task tracker starter</a> (supplemental example)</li>
+        </ul>
+        {!instructor && <CapstoneSubmission api={api}/>}
+      </section>}
     </article>
   </main>;
 }

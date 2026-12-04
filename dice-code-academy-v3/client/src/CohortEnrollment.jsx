@@ -16,6 +16,24 @@ const support = [
 ];
 
 const timezoneOptions = Intl.supportedValuesOf?.('timeZone') ?? [];
+const receiptKey = 'dice-code-academy:cohort-1-application-received';
+
+function readReceipt() {
+  try {
+    return sessionStorage.getItem(receiptKey) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function storeReceipt(received) {
+  try {
+    if (received) sessionStorage.setItem(receiptKey, '1');
+    else sessionStorage.removeItem(receiptKey);
+  } catch {
+    // The confirmation still works when browser storage is unavailable.
+  }
+}
 
 export default function CohortEnrollment({ api }) {
   const heading = useRef(null);
@@ -24,7 +42,7 @@ export default function CohortEnrollment({ api }) {
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const [received, setReceived] = useState(false);
+  const [received, setReceived] = useState(readReceipt);
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   useEffect(() => {
@@ -51,6 +69,7 @@ export default function CohortEnrollment({ api }) {
     const values = Object.fromEntries(new FormData(event.currentTarget));
     try {
       await api('/cohort-applications', { method: 'POST', body: JSON.stringify(values) });
+      storeReceipt(true);
       setReceived(true);
     } catch (error) {
       setMessage(error.message);
@@ -130,9 +149,20 @@ export default function CohortEnrollment({ api }) {
         </div>
         <div className="enroll-form-panel">
           <h3>Apply for Cohort 1</h3>
-          {received ? <p ref={feedback} role="status" tabIndex={-1}>
-            Application received. The academy will use your email to follow up about Cohort 1.
-          </p> : <form onSubmit={submit}>
+          {received ? <div>
+            <p ref={feedback} role="status" tabIndex={-1}>
+              Application received. Watch the inbox for the email address you applied with. The academy will follow up there about Cohort 1.
+            </p>
+            <p>You can start learning HTML, CSS, and JavaScript while you wait.</p>
+            <div className="actions">
+              <a className="enroll-cta" href="#starter-path">Start the free course</a>
+              <button className="outline" type="button" onClick={() => {
+                storeReceipt(false);
+                setReceived(false);
+                requestAnimationFrame(() => applicantName.current?.focus());
+              }}>Apply with another email</button>
+            </div>
+          </div> : <form onSubmit={submit}>
             <fieldset disabled={busy}>
               <label>Full name<input ref={applicantName} name="name" required minLength={2} maxLength={80} autoComplete="name" /></label>
               <label>Email<input name="email" type="email" required maxLength={200} autoComplete="email" /></label>

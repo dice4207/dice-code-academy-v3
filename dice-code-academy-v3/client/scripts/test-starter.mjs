@@ -20,6 +20,9 @@ try {
     await page.keyboard.press('Enter');
     assert.equal(await page.locator(':focus').getAttribute('id'), 'top');
     const starterPath = page.locator('#starter-path');
+    const openCourse = page.getByRole('link', { name: 'Open the free course', exact: true });
+    await openCourse.click();
+    await page.waitForFunction(() => document.activeElement?.id === 'starter-path');
     await starterPath.getByRole('link', { name: 'Start with HTML', exact: true }).click();
     const header = await page.locator('header').boundingBox();
     const html = page.locator('#free');
@@ -40,6 +43,9 @@ try {
       html.getByRole('button', { name: 'Download HTML' }).click(),
     ]);
     assert.equal(download.suggestedFilename(), 'my-introduction.html');
+    await openCourse.click();
+    await starterPath.getByRole('link', { name: 'Next: Style a card with CSS', exact: true }).click();
+    assert.equal(new URL(page.url()).hash, '#free-css');
 
     const css = page.locator('#free-css');
     await css.getByRole('slider', { name: /Inside spacing/ }).fill('32');

@@ -8,6 +8,6 @@ RUN npm ci --omit=dev --prefix server
 
 COPY server/src ./server/src
 COPY server/resources ./server/resources
-COPY client/src/curriculum.js client/src/cohortSchedule.js ./client/src/
+COPY client/src/curriculum.js client/src/cohortSchedule.js client/src/taskFlowLabs.js ./client/src/
 
 CMD ["node", "server/src/index.js"]
