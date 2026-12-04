@@ -8,6 +8,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { build, preview } from 'vite';
 import { taskFlowLabs } from '../src/taskFlowLabs.js';
@@ -90,7 +91,9 @@ try {
   }
   assert(ready, 'Academy API did not start. ' + api.failure);
 
-  const outDir = join(temp, 'dist');
+  const outDir = process.env.ACADEMY_TEST_EXPORT_BUILD === '1'
+    ? fileURLToPath(new URL('../dist/', import.meta.url))
+    : join(temp, 'dist');
   await build({ build: { outDir } });
   frontend = await preview({
     build: { outDir },

@@ -120,6 +120,8 @@ After deploying, open **Actions → Academy staging smoke test → Run workflow*
 
 For Academy pull requests and pushes to `main`, **Academy checks** runs the server tests, free course, and capstone, including the production build. GitHub Actions supplies a temporary local MongoDB service for the capstone.
 
+Successful runs on `main` attach an **academy-hosting-<commit>** artifact for 14 days. It contains the exact `dist/` files the capstone tested, a `COMMIT` file, and `SHA256SUMS`. After extracting the artifact, run `sha256sum -c SHA256SUMS` from its root on a machine with that command available.
+
 ## Features
 
 - Free no-login HTML lesson with retries, hints, and sandboxed HTML preview

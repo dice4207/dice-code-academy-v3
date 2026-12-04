@@ -56,4 +56,24 @@ jobs:
       - name: Capstone browser test and production build
         env:
           ACADEMY_TEST_MONGO_PORT: ${{ job.services.mongodb.ports['27017'] }}
+          ACADEMY_TEST_EXPORT_BUILD: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '0' }}
         run: npm run test:capstone --prefix client
+      - name: Package the tested Hosting build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          artifact="${RUNNER_TEMP}/academy-hosting"
+          mkdir -p "$artifact"
+          cp -a client/dist "$artifact/dist"
+          cd "$artifact"
+          printf '%s\n' "$GITHUB_SHA" > COMMIT
+          find dist -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - name: Save the tested Hosting build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v5
+        with:
+          name: academy-hosting-${{ github.sha }}
+          path: ${{ runner.temp }}/academy-hosting/
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 14
