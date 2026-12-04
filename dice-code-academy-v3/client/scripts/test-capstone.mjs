@@ -353,6 +353,28 @@ try {
   assert(await otherItems.nth(1).isChecked());
   await otherDevice.close();
   const resources = student.getByRole('region', { name: 'Capstone resources', exact: true });
+  const traceLab = student.getByRole('region', { name: 'Trace a task save', exact: true });
+  await traceLab.getByText('Follow a successful save', { exact: true }).click();
+  await traceLab.getByText('201 Created', { exact: true }).waitFor();
+  const checkAnswer = traceLab.getByRole('button', { name: 'Check answer', exact: true });
+  assert(await checkAnswer.isDisabled());
+  await traceLab.getByRole('radio', { name: 'Mongoose and MongoDB', exact: true }).check();
+  await checkAnswer.click();
+  await traceLab.getByRole('status').getByText(/Try again/).waitFor();
+  await traceLab.getByRole('radio', { name: 'React request and Express authentication', exact: true }).check();
+  await checkAnswer.click();
+  await traceLab.getByRole('status').getByText(/Correct.*Express checks the session/).waitFor();
+
+  const practiceRequest = traceLab.getByRole('combobox', { name: 'Practice request', exact: true });
+  await practiceRequest.selectOption('1');
+  assert(await checkAnswer.isDisabled());
+  await traceLab.getByRole('radio', { name: 'Express task validation', exact: true }).check();
+  await checkAnswer.click();
+  await traceLab.getByRole('status').getByText(/Correct.*Express trims the title/).waitFor();
+  await practiceRequest.selectOption('2');
+  await traceLab.getByRole('radio', { name: 'Mongoose and MongoDB', exact: true }).check();
+  await checkAnswer.click();
+  await traceLab.getByRole('status').getByText(/Correct.*server log points to the database/).waitFor();
   assert.equal(await resources.getByRole('link', { name: 'Open or print the progress worksheet' }).getAttribute('href'), '/course-progress-worksheet.html');
   assert((await student.request.get(url + '/course-progress-worksheet.html')).ok(), 'Progress worksheet did not load');
   const [download] = await Promise.all([

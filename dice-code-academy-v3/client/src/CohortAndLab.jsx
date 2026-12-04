@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { cohortSchedule } from './cohortSchedule.js';
 import { taskFlowLabs } from './taskFlowLabs.js';
+import TaskSaveLab from './TaskSaveLab.jsx';
 
 const starter = '/mern-bootcamp-week-01';
 const template = 'https://github.com/dice4207/mern-bootcamp-week-01';
@@ -267,6 +268,7 @@ export function TaskFlowLab({ week, instructor, api, studentId }) {
         ? <CapstoneChecklist key={studentId} checks={lab.checks} studentId={studentId} api={api}/>
         : <ol className="lab-exercises">{lab.checks.map(check => <li key={check}>{check}</li>)}</ol>}
       <p>Run <code>npm test</code>, then open a pull request into <code>main</code>. Complete the submission template and check the Autograde Submission result. Include your deployed URL when the lab calls for one.</p>
+      {week === 8 && <TaskSaveLab/>}
       {week === 8 && <section aria-labelledby="capstone-resources">
         <h2 id="capstone-resources">Capstone resources</h2>
         <ul className="lesson-resources">
