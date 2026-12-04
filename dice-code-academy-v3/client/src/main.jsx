@@ -7,12 +7,13 @@ import React,{useCallback,useEffect,useId,useRef,useState} from 'react';import{c
 import { createPortal } from 'react-dom';
 import { Eye, EyeOff } from 'lucide-react';
 import { curriculum } from './curriculum.js';
+import TeachingAgenda from './TeachingAgenda.jsx';
 import { taskFlowLabs } from './taskFlowLabs.js';
 import { CohortSchedulePage, TaskFlowLab, TaskFlowOverview, WeekOneLab } from './CohortAndLab.jsx';
 import CohortEnrollment from './CohortEnrollment.jsx';
 import CohortLaunch from './CohortLaunch.jsx';
 import CourseMenu from './CourseMenu.jsx';
-import ProjectAutograde, { GitHubGradingPause, RoadmapAutograde } from './ProjectAutograde.jsx';
+import ProjectAutograde, { GitHubGradingPause, ProjectGradingHelp, RoadmapAutograde } from './ProjectAutograde.jsx';
 import { CertificateMailingForm, CertificateMailingQueue, downloadCertificate } from './CertificateMailing.jsx';
 import './cohort-enrollment.css';
 function readCsrfToken(){return document.cookie.split('; ').find(cookie=>cookie.startsWith('academy_csrf='))?.slice('academy_csrf='.length)||''}
@@ -711,14 +712,14 @@ return  <section className="section" id="dashboard"><div className="eyebrow">STU
     <p className="project-feedback">{revision.feedback}</p>
   </details>}
   <p>In your notes, explain what you changed. <a href={'#submission-' + revision._id}>Open previous submission</a></p>
-</>}<label>GitHub or deployed project URL (HTTPS)<input id="project-url" type="url" maxLength={500} required placeholder="https://github.com/..." value={url} onChange={event=>editProjectDraft({url:event.target.value})}/></label>
+</>}<label>GitHub or deployed project URL (HTTPS)<input id="project-url" aria-describedby="project-grading-instructions" type="url" maxLength={500} required placeholder="https://github.com/..." value={url} onChange={event=>editProjectDraft({url:event.target.value})}/></label>
 {revisionProjectUrl && <div>
   <button type="button" className="outline" disabled={Boolean(url.trim())} onClick={() => {
     editProjectDraft({ url: revisionProjectUrl });
     document.getElementById('project-url')?.focus();
   }}>Use previous project URL</button>
 </div>}
-<p className="mini">Use a public GitHub pull request from the weekly starter to see automated checks. Add a deployed demo link in Notes.</p>
+<ProjectGradingHelp url={url}/>
 {Number(week) === 1 && <p><a href="#lesson/week-1-lab">View the Week 1 lab and rubric</a>.</p>}{Number(week) === 8 && <CapstoneGuide/>}<label>Notes<textarea maxLength={3000} value={notes} onChange={event=>editProjectDraft({notes:event.target.value})}/></label>
 {(url || notes) && <p className="mini">{draftStorageAvailable ? 'Draft saved in this tab.' : 'This browser could not save your draft.'}</p>}
 <button>{submitting ? 'Submitting…' : revision ? 'Send revision' : 'Submit project'}</button></fieldset><div role="status">{submissionNotice && <p className="notice">{submissionNotice}</p>}</div></form></div><h3>My submissions</h3>{submissions.length?submissions.map(s=><div className="weekrow course-anchor" id={'submission-' + s._id} tabIndex={-1} key={s._id}><div><b>Week {s.week} · {s.status}</b><p><a href={s.url} target="_blank" rel="noreferrer">View submission</a></p><ProjectAutograde submission={s} api={api} automatically={newSubmissionId === s._id} onResult={saveAutograde}/>{s.notes&&<p className="project-feedback"><strong>Your submission notes</strong>{s.notes}</p>}{s.feedback&&<ProjectFeedback>{s.feedback}</ProjectFeedback>}<div className="actions">{s.status === 'reviewed' && latestByWeek.get(s.week)?._id === s._id && <button type="button" className="outline" onClick={() => chooseProject(s.week)}>Start revision</button>}<PreviousSubmission submission={s}/></div></div></div>):<p>No projects submitted yet.</p>}</>}{user.plan==='mentored'&&<><h3>Your live classes</h3><p><a href="#cohort-schedule">View the weekly cohort schedule</a>. Your instructor provides session start times and Zoom links.</p>{classes.map(c=><div className="weekrow" key={c.id}><div><b>{c.name}</b><p>Starts {new Date(c.startDate).toLocaleDateString()} · {c.timezone}</p><p>{c.sessions?.length ? c.sessions.map(session => session.day + ' (' + session.minutes + ' minutes)').join(' · ') : c.sessionDays?.join(' and ')}</p>{c.meetingUrl&&<a href={c.meetingUrl} target="_blank" rel="noreferrer">Join class meeting</a>}</div></div>)}{cohorts.map(c=><div className="weekrow" key={c._id}><div><b>{c.name}</b><p>{c.filled}/{c.capacity} seats · Starts {new Date(c.startDate).toLocaleDateString()}</p></div><button disabled={c.filled>=c.capacity} onClick={()=>join(c._id)}>Join cohort</button></div>)}</>}{notice&&<p role="status" className="notice">{notice}</p>}</section>}
@@ -1367,6 +1368,7 @@ function Instructor({ rosterView, focusRoster, reviewQueueView, focusQueue, inst
   });
   const [loading, setLoading] = useState(true);
   const [cohortName, setCohortName] = useState('');
+  const [agendaRevision, setAgendaRevision] = useState(0);
   const [startDate, setStartDate] = useState('');
   const [meetingUrl, setMeetingUrl] = useState('');
   const [message, setMessage] = useState('');
@@ -1437,13 +1439,14 @@ function Instructor({ rosterView, focusRoster, reviewQueueView, focusQueue, inst
       setCohortName('');
       setStartDate('');
       setMeetingUrl('');
+      setAgendaRevision(revision => revision + 1);
       await load();
     } catch (error) {
       setMessage(error.message);
     }
   }
 
-  return <section className="section"><div className="eyebrow">INSTRUCTOR PORTAL</div><h2>Instructor dashboard</h2><div className="actions"><a className="button outline" href="#cohort-launch">Cohort 1 launch checklist and applications</a><a className="button outline" href="#cohort-follow-ups">Due follow-ups{stats?.dueFollowUps !== undefined && ` (${stats.dueFollowUps})`}</a></div><div className="stats">{[['Students',stats?.students],['Mentored students',stats?.mentored],['Pending reviews',stats?.submissions],['Cohorts',stats?.cohorts]].map(([k,v])=><div className="stat" key={k}><strong>{v??'—'}</strong><span>{k}</span></div>)}</div><div className="split"><LessonEditor/><div className="panel"><h3>Schedule a live cohort</h3><p>Wednesday workshop (90 minutes) and Friday office hours (60 minutes) · 10 seats</p><form onSubmit={createCohort}><label>Cohort name<input required value={cohortName} onChange={e=>setCohortName(e.target.value)} placeholder="January MERN Cohort"/></label><label>Start date<input type="date" required value={startDate} onChange={e=>setStartDate(e.target.value)}/></label><label>Meeting link (optional)<input type="url" value={meetingUrl} onChange={e=>setMeetingUrl(e.target.value)} placeholder="https://zoom.us/j/..."/></label><button>Create cohort</button></form><p className="mini">Set specific meeting times and invite students separately. Meetings are hosted by your chosen video provider.</p></div></div><p><a href="#cohort-schedule">Weekly cohort schedule</a> · <a href="#lesson/week-1-lab">Week 1 lab and rubric</a></p><CertificateMailingQueue api={api}/><InstructorStudentProgress rosterView={rosterView} focusRoster={focusRoster}/><ReviewQueue {...queue} loading={loading} focusQueue={focusQueue} onPageChange={changeQueue} onFiltersChange={filters => changeQueue(1, filters)} onSaved={load} onAutograde={saveQueueAutograde} githubRetryAt={stats?.githubRetryAt} onRateLimit={saveReportedCooldown} instructorId={instructorId}/>{message&&<p className="notice" role="status">{message}</p>}</section>}
+  return <section className="section"><div className="eyebrow">INSTRUCTOR PORTAL</div><h2>Instructor dashboard</h2><div className="actions"><a className="button outline" href="#cohort-launch">Cohort 1 launch checklist and applications</a><a className="button outline" href="#cohort-follow-ups">Due follow-ups{stats?.dueFollowUps !== undefined && ` (${stats.dueFollowUps})`}</a></div><div className="stats">{[['Students',stats?.students],['Mentored students',stats?.mentored],['Pending reviews',stats?.submissions],['Cohorts',stats?.cohorts]].map(([k,v])=><div className="stat" key={k}><strong>{v??'—'}</strong><span>{k}</span></div>)}</div><div className="split"><LessonEditor/><div className="panel"><h3>Schedule a live cohort</h3><p>Wednesday workshop (90 minutes) and Friday office hours (60 minutes) · 10 seats</p><form onSubmit={createCohort}><label>Cohort name<input required value={cohortName} onChange={e=>setCohortName(e.target.value)} placeholder="January MERN Cohort"/></label><label>Start date<input type="date" required value={startDate} onChange={e=>setStartDate(e.target.value)}/></label><label>Meeting link (optional)<input type="url" value={meetingUrl} onChange={e=>setMeetingUrl(e.target.value)} placeholder="https://zoom.us/j/..."/></label><button>Create cohort</button></form><p className="mini">Set specific meeting times and invite students separately. Meetings are hosted by your chosen video provider.</p></div></div><p><a href="#cohort-schedule">Weekly cohort schedule</a> · <a href="#lesson/week-1-lab">Week 1 lab and rubric</a></p><TeachingAgenda api={api} revision={agendaRevision}/><CertificateMailingQueue api={api}/><InstructorStudentProgress rosterView={rosterView} focusRoster={focusRoster}/><ReviewQueue {...queue} loading={loading} focusQueue={focusQueue} onPageChange={changeQueue} onFiltersChange={filters => changeQueue(1, filters)} onSaved={load} onAutograde={saveQueueAutograde} githubRetryAt={stats?.githubRetryAt} onRateLimit={saveReportedCooldown} instructorId={instructorId}/>{message&&<p className="notice" role="status">{message}</p>}</section>}
 function AcademyHeader({ user }) {
   const headerRef = React.useRef(null);
 

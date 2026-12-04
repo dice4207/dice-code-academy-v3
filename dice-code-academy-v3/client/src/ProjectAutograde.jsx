@@ -22,6 +22,23 @@ const roadmapLabels = {
   incomplete: 'Checks did not finish',
 };
 
+export function ProjectGradingHelp({ url }) {
+  const projectUrl = url.trim();
+  const isHttpsUrl = /^https:\/\//i.test(projectUrl) && URL.canParse(projectUrl);
+
+  return <div className="mini">
+    <p id="project-grading-instructions">For automatic code checks, use a public GitHub pull request from the weekly starter with the <strong>Autograde Submission</strong> workflow. Put your deployed demo link in Notes for instructor review.</p>
+    <p role="status">{githubPullRequest(projectUrl)
+      ? 'Pull request link detected. After you submit, the Academy will look for the grading run on its latest commit.'
+      : isHttpsUrl ? 'This link can be submitted for review. Automatic checks require a GitHub pull request link.' : ''}</p>
+    <details className="lesson-content">
+      <summary>What gets graded automatically?</summary>
+      <p>GitHub runs the weekly starter’s tests on your pull request. Find the result under My submissions. If checks fail, open the grading run, push your fix to the same pull request, and refresh the GitHub result.</p>
+      <p>Your instructor reviews the rest of the rubric, including the published site and Git workflow when the lab calls for them.</p>
+    </details>
+  </div>;
+}
+
 export function RoadmapAutograde({ submission }) {
   if (!githubPullRequest(submission.url)) return null;
   const label = roadmapLabels[submission.autograde?.status] ?? 'Result not checked yet';

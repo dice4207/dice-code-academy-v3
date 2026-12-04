@@ -863,6 +863,10 @@ app.put('/api/instructor/lessons/:id', auth, instructor, wrap(async (req, res) =
   if (!lesson) return res.sendStatus(404);
   res.json(lesson);
 }));
+app.get('/api/instructor/cohorts', auth, instructor, wrap(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(await Cohort.find().sort({ startDate: 1, _id: 1 }).select('name startDate capacity filled meetingUrl').lean());
+}));
 app.post('/api/instructor/cohorts',auth,instructor,wrap(async(req,res)=>{const d=parse(z.object({name:z.string().min(3).max(100),startDate:z.coerce.date(),meetingUrl:z.union([z.literal(''),z.string().url()]).default(''),timezone:z.string().max(80).default('America/Chicago')}),req.body);res.status(201).json(await Cohort.create({...d,capacity:10,sessionDays:liveSessions.map(session => session.day),sessions:liveSessions}))}));
 app.patch('/api/instructor/submissions/:id', auth, instructor, wrap(async (req, res) => {
   if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.sendStatus(400);

@@ -280,6 +280,31 @@ try {
   assert.equal((await fetch(url + lessonPath, { headers: { Connection: 'close' }, signal: AbortSignal.timeout(10000) })).status, 401);
   assert.equal((await student.request.get(url + lessonPath)).status(), 403);
 
+  const cohortPath = '/api/instructor/cohorts';
+  assert.equal((await fetch(url + cohortPath, { headers: { Connection: 'close' }, signal: AbortSignal.timeout(10000) })).status, 401);
+  assert.equal((await student.request.get(url + cohortPath)).status(), 403);
+  const agenda = instructor.getByRole('region', { name: 'Weekly teaching agenda' });
+  await agenda.getByLabel('Week of').fill('2030-02-25');
+  const firstCohort = await mutate(instructor, 'POST', cohortPath, {
+    name: 'January beginners', startDate: '2030-01-07', meetingUrl: 'https://example.test/first-workshop',
+  });
+  assert.equal(firstCohort.status(), 201);
+  const scheduleForm = instructor.locator('form').filter({ has: instructor.getByRole('button', { name: 'Create cohort' }) });
+  await scheduleForm.getByLabel('Cohort name').fill('February beginners');
+  await scheduleForm.getByLabel('Start date').fill('2030-02-25');
+  await scheduleForm.getByRole('button', { name: 'Create cohort' }).click();
+  const januaryRow = agenda.getByRole('row', { name: /January beginners/ });
+  const februaryRow = agenda.getByRole('row', { name: /February beginners/ });
+  await januaryRow.getByRole('link', { name: 'Open Week 8 lab' }).waitFor();
+  await februaryRow.getByRole('link', { name: 'Open Week 1 lab' }).waitFor();
+  assert.equal(await januaryRow.getByRole('link', { name: 'Open meeting link' }).getAttribute('href'), 'https://example.test/first-workshop');
+  const listedCohorts = await (await student.request.get(url + '/api/cohorts')).json();
+  assert.equal(listedCohorts.find(cohort => cohort.name === 'January beginners').meetingUrl, undefined);
+  await agenda.getByRole('button', { name: 'Next week' }).click();
+  await februaryRow.getByRole('link', { name: 'Open Week 2 lab' }).waitFor();
+  assert.equal(await januaryRow.count(), 0);
+  console.log('Teaching agenda showed overlapping cohort weeks, private links, and completed cohort rollover.');
+
   const lessonEditor = instructor.getByRole('region', { name: 'Supplemental lessons' });
   await lessonEditor.getByRole('combobox', { name: 'Week', exact: true }).selectOption('8');
   await lessonEditor.getByLabel('Lesson title').fill('Pilot accessibility checklist');
@@ -1216,7 +1241,14 @@ try {
     await route.fulfill({ json: updated.autograde });
   });
   await form.getByLabel('Week', { exact: true }).selectOption('7');
-  await form.getByRole('textbox', { name: /GitHub/ }).fill('https://github.com/example/taskflow/pull/1');
+  const projectLink = form.getByRole('textbox', { name: /GitHub/ });
+  await form.getByText('What gets graded automatically?').click();
+  await form.getByText(/Your instructor reviews the rest of the rubric/).waitFor();
+  await projectLink.fill('https://example.com/taskflow');
+  await form.getByText(/This link can be submitted for review/).waitFor();
+  await projectLink.fill('https://github.com/example/taskflow/pull/1');
+  await form.getByText(/Pull request link detected/).waitFor();
+  assert.equal(await form.getByText(/This link can be submitted for review/).count(), 0);
   await form.getByRole('button', { name: /^(Submit project|Send revision)$/ }).click();
   const gradedRow = student.locator('[id^="submission-"]').filter({
     has: student.locator('a[href="https://github.com/example/taskflow/pull/1"]'),
