@@ -1,15 +1,52 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { readFile, readdir } from 'node:fs/promises';
+import { join, relative, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
+
+async function artifactBuild(directory) {
+  const root = resolve(directory);
+  const dist = join(root, 'dist');
+  const commit = (await readFile(join(root, 'COMMIT'), 'utf8')).trim();
+  assert(/^[a-f0-9]{40}$/.test(commit), 'The artifact COMMIT file must identify its source commit.');
+  const manifest = (await readFile(join(root, 'SHA256SUMS'), 'utf8')).trimEnd();
+  const checksums = new Map();
+  for (const line of manifest.split(/\r?\n/)) {
+    const entry = /^([a-f0-9]{64})  (dist\/[a-zA-Z0-9._/-]+)$/.exec(line);
+    assert(entry && !entry[2].split('/').some(part => !part || part === '.' || part === '..'),
+      'The artifact contains an invalid checksum entry.');
+    const [, hash, name] = entry;
+    assert(!checksums.has(name), 'The artifact checksum manifest repeats ' + name + '.');
+    checksums.set(name, hash);
+  }
+
+  const entries = await readdir(dist, { withFileTypes: true, recursive: true });
+  for (const entry of entries) {
+    if (entry.isDirectory()) continue;
+    assert(entry.isFile(), 'The artifact contains an unsupported file type.');
+    const path = join(entry.parentPath, entry.name);
+    const name = relative(root, path).split(sep).join('/');
+    const hash = createHash('sha256').update(await readFile(path)).digest('hex');
+    assert.equal(hash, checksums.get(name), 'Artifact checksum mismatch for ' + name + '.');
+    checksums.delete(name);
+  }
+  assert.equal(checksums.size, 0, 'The artifact is missing files listed in its checksum manifest.');
+  console.log('Verified the Hosting artifact from commit ' + commit + '.');
+  return pathToFileURL(dist + sep);
+}
 
 const target = new URL(process.env.ACADEMY_STAGING_ORIGIN || 'https://dice-jones-academy.web.app');
 assert(target.protocol === 'https:' && !target.username && !target.password &&
   target.pathname === '/' && !target.search && !target.hash, 'Set ACADEMY_STAGING_ORIGIN to an HTTPS origin.');
 const { origin } = target;
-const build = new URL('../dist/', import.meta.url);
+const artifact = process.env.ACADEMY_STAGING_ARTIFACT;
+const build = artifact ? await artifactBuild(artifact) : new URL('../dist/', import.meta.url);
 const localHtml = await readFile(new URL('index.html', build), 'utf8').catch(error => {
-  if (error.code === 'ENOENT') throw new Error('Build the Academy client before running the staging test.');
+  if (error.code === 'ENOENT') throw new Error(artifact
+    ? 'The Hosting artifact is missing dist/index.html.'
+    : 'Build the Academy client before running the staging test.');
   throw error;
 });
 

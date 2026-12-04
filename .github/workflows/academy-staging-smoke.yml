@@ -2,6 +2,11 @@ name: Academy staging smoke test
 
 on:
   workflow_dispatch:
+    inputs:
+      artifact_run_id:
+        description: Academy checks run ID containing a tested Hosting artifact
+        required: false
+        type: string
   push:
     branches: [main]
     paths:
@@ -10,6 +15,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   verify-staging:
@@ -30,6 +36,18 @@ jobs:
           cache: npm
           cache-dependency-path: dice-code-academy-v3/client/package-lock.json
       - run: npm ci
+      - name: Download the tested Hosting artifact
+        if: inputs.artifact_run_id != ''
+        uses: actions/download-artifact@v5
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.artifact_run_id }}
+          pattern: academy-hosting-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/academy-hosting/
       - run: npm run build
+        if: inputs.artifact_run_id == ''
       - run: npx --no-install playwright-core install --with-deps chromium
       - run: npm run test:staging
+        env:
+          ACADEMY_STAGING_ARTIFACT: ${{ inputs.artifact_run_id != '' && format('{0}/academy-hosting', runner.temp) || '' }}

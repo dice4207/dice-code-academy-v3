@@ -122,6 +122,8 @@ For Academy pull requests and pushes to `main`, **Academy checks** runs the serv
 
 Successful runs on `main` attach an **academy-hosting-<commit>** artifact for 14 days. It contains the exact `dist/` files the capstone tested, a `COMMIT` file, and `SHA256SUMS`. After extracting the artifact, run `sha256sum -c SHA256SUMS` from its root on a machine with that command available.
 
+To verify staging without rebuilding, enter the **Academy checks** run ID in the staging smoke workflow's `artifact_run_id` field. Locally, set `ACADEMY_STAGING_ARTIFACT` to the extracted artifact folder and run `npm.cmd run test:staging --prefix client`. Both paths verify the artifact checksums before comparing the homepage and its entry assets with staging.
+
 ## Features
 
 - Free no-login HTML lesson with retries, hints, and sandboxed HTML preview
