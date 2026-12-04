@@ -28,6 +28,22 @@ try {
     const html = page.locator('#free');
     assert((await html.boundingBox()).y >= header.height - 1);
 
+    const guide = html.getByRole('region', { name: 'Academy Guide', exact: true });
+    let guideRequests = 0;
+    await page.route('https://embed.liveavatar.com/v1/**', route => {
+      guideRequests += 1;
+      return route.fulfill({ contentType: 'text/html', body: '<h1>Guide test player</h1>' });
+    });
+    assert.equal(await guide.locator('iframe').count(), 0);
+    assert.equal(guideRequests, 0);
+    await guide.getByRole('button', { name: 'Talk to the Academy Guide' }).click();
+    const player = guide.locator('iframe');
+    await player.contentFrame().getByRole('heading', { name: 'Guide test player' }).waitFor();
+    assert.equal(guideRequests, 1);
+    assert.equal(await player.getAttribute('allow'), 'microphone https://embed.liveavatar.com');
+    await guide.getByRole('button', { name: 'Close Academy Guide' }).click();
+    assert.equal(await player.count(), 0);
+
     const editor = html.getByRole('textbox', { name: 'Your HTML code' });
     await editor.fill('<h1>Hello, world!</h1><p>I am learning HTML.</p><ul><li>Read</li><li>Write</li></ul>');
     await html.getByRole('button', { name: 'Run and check' }).click();

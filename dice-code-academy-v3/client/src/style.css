@@ -325,6 +325,14 @@ section[id] {
   border-radius: 8px;
   background: #0b101b;
 }
+.academy-guide-frame {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border: 0;
+  border-radius: 12px;
+}
+
 .responsive-lab-preview iframe {
   display: block;
   border: 0;

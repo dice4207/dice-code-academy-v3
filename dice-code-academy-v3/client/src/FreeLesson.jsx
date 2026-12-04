@@ -202,6 +202,25 @@ function HtmlChallenge() {
   </div>;
 }
 
+const guideUrl = 'https://embed.liveavatar.com/v1/63b4f780-f2eb-4892-8e13-eb46723db6aa?orientation=horizontal';
+
+function AcademyGuide() {
+  const [open, setOpen] = useState(false);
+
+  return <section className="panel" aria-labelledby="academy-guide-title">
+    <h3 id="academy-guide-title">Academy Guide</h3>
+    <p>Ask this AI guide for help with your first HTML page or how the boot camp works. Your browser may ask to use your microphone when you start a conversation.</p>
+    <div className="actions">
+      <button type="button" className="outline" aria-expanded={open} aria-controls="academy-guide-player" onClick={() => setOpen(value => !value)}>
+        {open ? 'Close Academy Guide' : 'Talk to the Academy Guide'}
+      </button>
+    </div>
+    <div id="academy-guide-player" hidden={!open}>
+      {open && <iframe className="academy-guide-frame" src={guideUrl} allow="microphone https://embed.liveavatar.com" title="Talk to the Dice Jones Code Academy Guide" referrerPolicy="no-referrer"/>}
+    </div>
+  </section>;
+}
+
 export default function FreeLesson() {
   return <section id="free" className="section">
     <div className="eyebrow">FREE LESSON · NO SIGNUP</div>
@@ -211,6 +230,7 @@ export default function FreeLesson() {
       <Quiz/>
       <HtmlChallenge/>
     </div>
+    <AcademyGuide/>
     <div className="actions"><a className="button outline" href="#free-css">Next free lesson: CSS</a></div>
   </section>;
 }
