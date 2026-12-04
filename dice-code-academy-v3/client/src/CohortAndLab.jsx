@@ -6,6 +6,7 @@ import TaskApiPlayground from './TaskApiPlayground.jsx';
 import TaskPersistenceLab from './TaskPersistenceLab.jsx';
 import ReactStateLab from './ReactStateLab.jsx';
 import AsyncQuoteLab from './AsyncQuoteLab.jsx';
+import TaskFunctionsLab from './TaskFunctionsLab.jsx';
 
 const starter = '/mern-bootcamp-week-01';
 const template = 'https://github.com/dice4207/mern-bootcamp-week-01';
@@ -272,6 +273,7 @@ export function TaskFlowLab({ week, instructor, api, studentId }) {
         ? <CapstoneChecklist key={studentId} checks={lab.checks} studentId={studentId} api={api}/>
         : <ol className="lab-exercises">{lab.checks.map(check => <li key={check}>{check}</li>)}</ol>}
       <p>Run <code>npm test</code>, then open a pull request into <code>main</code>. Complete the submission template and check the Autograde Submission result. Include your deployed URL when the lab calls for one.</p>
+      {week === 3 && <TaskFunctionsLab/>}
       {week === 4 && <AsyncQuoteLab/>}
       {week === 5 && <ReactStateLab/>}
       {week === 6 && <TaskApiPlayground/>}

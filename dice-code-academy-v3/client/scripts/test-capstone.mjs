@@ -316,6 +316,38 @@ try {
   for (let week = 1; week <= 7; week++) {
     assert((await mutate(student, 'PUT', '/api/progress/' + week, { completed: true })).ok());
   }
+  await student.goto(url + '/#lesson/week-3-lab');
+  const functionLab = student.getByRole('region', { name: 'Predict the task function', exact: true });
+  const practiceFunction = functionLab.getByRole('combobox', { name: 'Practice function', exact: true });
+  const functionPrediction = functionLab.getByRole('combobox', { name: /^(How many|What number)/ });
+  const runFunction = functionLab.getByRole('button', { name: 'Run function', exact: true });
+  const originalTasks = functionLab.getByRole('region', { name: 'Original tasks', exact: true }).locator('pre');
+  const functionOutput = functionLab.getByRole('region', { name: 'Returned value', exact: true }).locator('pre');
+  const originalSnapshot = await originalTasks.textContent();
+  assert(await runFunction.isDisabled());
+  await functionPrediction.selectOption('2');
+  await runFunction.click();
+  await functionLab.getByRole('status').getByText(/Compare your prediction/).waitFor();
+  assert.equal(JSON.parse(await functionOutput.textContent()).length, 3);
+  await functionPrediction.selectOption('3');
+  await runFunction.click();
+  await functionLab.getByRole('status').getByText(/^Correct.*Array spread/).waitFor();
+  await practiceFunction.selectOption('1');
+  assert(await runFunction.isDisabled());
+  await functionPrediction.selectOption('1');
+  await runFunction.click();
+  assert.deepEqual(JSON.parse(await functionOutput.textContent()).map(task => task.status), ['done']);
+  await practiceFunction.selectOption('2');
+  await functionPrediction.selectOption('2');
+  await runFunction.click();
+  assert(JSON.parse(await functionOutput.textContent()).every(task => task.status === 'done'));
+  await practiceFunction.selectOption('3');
+  await functionPrediction.selectOption('1');
+  await runFunction.click();
+  assert.deepEqual(JSON.parse(await functionOutput.textContent()), { total: 2, todo: 1, done: 1 });
+  assert.equal(await originalTasks.textContent(), originalSnapshot);
+  console.log('Week 3 task functions lab passed predictions, return values, and input preservation.');
+
   await student.goto(url + '/#lesson/week-4-lab');
   const quoteLab = student.getByRole('region', { name: 'Follow an async quote request', exact: true });
   const quoteScenario = quoteLab.getByRole('combobox', { name: 'Quote scenario', exact: true });
