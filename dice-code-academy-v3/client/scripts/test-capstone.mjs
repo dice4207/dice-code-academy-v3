@@ -316,6 +316,26 @@ try {
   for (let week = 1; week <= 7; week++) {
     assert((await mutate(student, 'PUT', '/api/progress/' + week, { completed: true })).ok());
   }
+  await student.goto(url + '/#lesson/week-1-lab');
+  const contactLab = student.getByRole('region', { name: 'Fix the contact form' });
+  const checkContact = contactLab.getByRole('button', { name: 'Check with sample' });
+  const contactStatus = contactLab.getByRole('status');
+  await checkContact.click();
+  await contactStatus.getByText(/label is disconnected/).waitFor();
+  await contactLab.getByLabel('Label for value').selectOption('portfolio-email');
+  await contactLab.locator('label[for="portfolio-email"]').click();
+  const contactEmail = contactLab.getByRole('textbox', { name: 'Email', exact: true });
+  assert(await contactEmail.evaluate(input => document.activeElement === input));
+  await checkContact.click();
+  await contactStatus.getByText(/field accepts the invalid sample/).waitFor();
+  await contactLab.getByLabel('Input type value').selectOption('email');
+  await checkContact.click();
+  await contactStatus.getByText(/Both checks passed/).waitFor();
+  assert(await contactEmail.evaluate(input => input.validity.typeMismatch));
+  await contactLab.getByLabel('Input type value').selectOption('text');
+  assert.equal(await contactStatus.textContent(), '');
+  console.log('Week 1 contact form lab passed label focus, email validation, and feedback checks.');
+
   await student.goto(url + '/#lesson/week-2-lab');
   const gridLab = student.getByRole('region', { name: 'Find the grid breakpoint', exact: true });
   const previewWidth = gridLab.getByRole('combobox', { name: 'Preview width', exact: true });

@@ -8,6 +8,7 @@ import ReactStateLab from './ReactStateLab.jsx';
 import AsyncQuoteLab from './AsyncQuoteLab.jsx';
 import TaskFunctionsLab from './TaskFunctionsLab.jsx';
 import ResponsiveGridLab from './ResponsiveGridLab.jsx';
+import ContactFormLab from './ContactFormLab.jsx';
 
 const starter = '/mern-bootcamp-week-01';
 const template = 'https://github.com/dice4207/mern-bootcamp-week-01';
@@ -93,6 +94,7 @@ export function WeekOneLab({ instructor }) {
           </ul>
         </div>
       </details>
+      <ContactFormLab/>
       <h2>Lab exercises</h2>
       <ol className="lab-exercises">
         <li><strong>Set up and clone.</strong> Create a repository from the template, or fork it if your instructor requests an upstream PR. Clone your copy, open the repository root in VS Code, and run <code>git switch -c week-1-portfolio</code>. Start Live Server from the root and open <code>starter-code/index.html</code>.</li>
