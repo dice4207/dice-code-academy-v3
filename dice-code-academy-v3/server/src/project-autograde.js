@@ -3,6 +3,7 @@ import { githubPullRequest } from '../../client/src/githubPullRequest.js';
 const failedConclusion = item => ['failure', 'timed_out'].includes(item?.conclusion);
 const jobLabel = value => typeof value === 'string' ? value.trim().slice(0, 160) : '';
 const finishedStatuses = ['passed', 'failed', 'incomplete'];
+const cooldownKey = { _id: 'github-project-checks' };
 
 export function autogradeUpdate(result) {
   const history = { $ifNull: ['$autograde.attempts', {
@@ -23,13 +24,17 @@ export function autogradeUpdate(result) {
   return [{ $set: { autograde: { $mergeObjects: [{ $literal: result }, { attempts }] } } }];
 }
 
-export function createProjectChecker(request = fetch, now = Date.now) {
+export function createProjectChecker({ request = fetch, now = Date.now, cooldown } = {}) {
   const inFlight = new Map();
   let retryAt = 0;
   let limitCount = 0;
   const rateLimited = () => ({ status: 'rateLimited', retryAfter: Math.max(1, Math.ceil((retryAt - now()) / 1000)) });
 
   async function requestGitHub(url, options) {
+    if (cooldown && retryAt <= now()) {
+      const saved = await cooldown.findOne(cooldownKey, { projection: { retryAt: 1 } });
+      retryAt = Math.max(retryAt, saved?.retryAt ?? 0);
+    }
     if (retryAt > now()) throw new Error('GitHub rate limit is active');
     const response = await request(url, options);
     if (response.status !== 403 && response.status !== 429) return response;
@@ -47,6 +52,16 @@ export function createProjectChecker(request = fetch, now = Date.now) {
       const fallback = !wait && !reset ? Math.min(15 * 60_000, 60_000 * 2 ** limitCount) : 0;
       limitCount += 1;
       retryAt = Math.max(retryAt, time + wait, reset, time + fallback);
+      if (cooldown) {
+        const update = { $max: { retryAt } };
+        const options = { returnDocument: 'after', projection: { retryAt: 1 } };
+        const saved = await cooldown.findOneAndUpdate(cooldownKey, update, { ...options, upsert: true })
+          .catch(error => {
+            if (error.code !== 11000) throw error;
+            return cooldown.findOneAndUpdate(cooldownKey, update, options);
+          });
+        retryAt = Math.max(retryAt, saved?.retryAt ?? 0);
+      }
     }
     return response;
   }
@@ -73,8 +88,6 @@ export function createProjectChecker(request = fetch, now = Date.now) {
     }
   };
 }
-
-export const checkProject = createProjectChecker();
 
 async function lookupProject(owner, repo, number, request) {
   const base = 'https://api.github.com/repos/' + owner + '/' + repo;

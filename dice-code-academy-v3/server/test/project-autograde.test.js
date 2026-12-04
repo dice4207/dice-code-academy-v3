@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createProjectChecker } from '../src/project-autograde.js';
 
-const checkProject = (url, request) => createProjectChecker(request)(url);
+const checkProject = (url, request) => createProjectChecker({ request })(url);
 
 const project = 'https://github.com/student/taskflow/pull/1';
 const sha = 'a'.repeat(40);
@@ -79,7 +79,7 @@ test('shares simultaneous checks for the same pull request and refreshes again a
   let pullRequests = 0;
   let workflowRequests = 0;
   const { promise: releaseChecks, resolve } = Promise.withResolvers();
-  const check = createProjectChecker(async url => {
+  const check = createProjectChecker({ request: async url => {
     if (url.includes('/pulls/')) {
       pullRequests += 1;
       await releaseChecks;
@@ -87,7 +87,7 @@ test('shares simultaneous checks for the same pull request and refreshes again a
     }
     workflowRequests += 1;
     return Response.json({ workflow_runs: [goodRun] });
-  });
+  } });
   const first = check(project);
   const second = check('https://github.com/Student/TaskFlow/pull/1/?tab=checks');
   const separate = check('https://github.com/student/taskflow/pull/2');
@@ -103,10 +103,10 @@ test('shares simultaneous checks for the same pull request and refreshes again a
 
 test('a failed shared lookup leaves the pull request available for a retry', async () => {
   let calls = 0;
-  const check = createProjectChecker(async () => {
+  const check = createProjectChecker({ request: async () => {
     calls += 1;
     return new Response(null, { status: calls === 1 ? 503 : 404 });
-  });
+  } });
   const results = await Promise.all([check(project), check(project)]);
   assert.deepEqual(results, [{ status: 'unavailable' }, { status: 'unavailable' }]);
   assert.equal(calls, 1);
@@ -117,14 +117,14 @@ test('a failed shared lookup leaves the pull request available for a retry', asy
 test('uses GitHub reset and Retry-After headers to pause all pull requests on the checker', async () => {
   let time = 1_700_000_000_000;
   let calls = 0;
-  const check = createProjectChecker(async () => {
+  const check = createProjectChecker({ request: async () => {
     calls += 1;
     return calls === 1 ? new Response(null, {
       status: 403, headers: {
         'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String((time + 75_000) / 1000), 'retry-after': '30',
       },
     }) : new Response(null, { status: 404 });
-  }, () => time);
+  }, now: () => time });
   assert.deepEqual(await check(project), { status: 'rateLimited', retryAfter: 75 });
   time += 50_000;
   assert.deepEqual(await check(project.replace('/pull/1', '/pull/2')), { status: 'rateLimited', retryAfter: 25 });
@@ -136,10 +136,29 @@ test('uses GitHub reset and Retry-After headers to pause all pull requests on th
 
 test('backs off repeated secondary limit responses and distinguishes unrelated GitHub denials', async () => {
   let time = 1_700_000_000_000;
-  const check = createProjectChecker(async () => Response.json({ message: 'Secondary rate limit' }, { status: 403 }), () => time);
+  const check = createProjectChecker({
+    request: async () => Response.json({ message: 'Secondary rate limit' }, { status: 403 }),
+    now: () => time,
+  });
   assert.deepEqual(await check(project), { status: 'rateLimited', retryAfter: 60 });
   time += 60_000;
   assert.deepEqual(await check(project), { status: 'rateLimited', retryAfter: 120 });
   const result = await checkProject(project, async () => Response.json({ message: 'Access forbidden' }, { status: 403 }));
   assert.deepEqual(result, { status: 'unavailable' });
+});
+
+test('protects the next GitHub step if another checker starts a shared cooldown mid-lookup', async () => {
+  let retryAt = 0;
+  let calls = 0;
+  const cooldown = {
+    async findOne() { return { retryAt }; },
+  };
+  const now = () => 1_700_000_000_000;
+  const check = createProjectChecker({ cooldown, now, request: async () => {
+    calls += 1;
+    retryAt = now() + 55_000;
+    return Response.json({ head });
+  } });
+  assert.deepEqual(await check(project), { status: 'rateLimited', retryAfter: 55 });
+  assert.equal(calls, 1);
 });

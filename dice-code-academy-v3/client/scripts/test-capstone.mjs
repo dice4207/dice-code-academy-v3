@@ -11,7 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { build, preview } from 'vite';
 import { taskFlowLabs } from '../src/taskFlowLabs.js';
-import { autogradeUpdate } from '../../server/src/project-autograde.js';
+import { autogradeUpdate, createProjectChecker } from '../../server/src/project-autograde.js';
 
 const mongoose = createRequire(new URL('../../server/package.json', import.meta.url))('mongoose');
 const Stripe = createRequire(new URL('../../server/package.json', import.meta.url))('stripe');
@@ -1134,6 +1134,36 @@ try {
   assert.equal(await reviewQueue.getByLabel('Review status', { exact: true }).inputValue(), 'submitted');
   assert.equal(await openFromQueue.getAttribute('href'), nextReviewHash);
   console.log('Save and open next kept the draft on error, saved before advancing, and restored the filtered queue.');
+
+  const cooldown = mongoose.connection.collection('academyratelimits');
+  const cooldownTime = Date.now();
+  const now = () => cooldownTime;
+  const { promise: lookupsStarted, resolve: releaseLookups } = Promise.withResolvers();
+  let startedLookups = 0;
+  const limitedChecker = seconds => createProjectChecker({
+    cooldown, now, request: async () => {
+      if (++startedLookups === 2) releaseLookups();
+      await lookupsStarted;
+      return new Response(null, { status: 429, headers: { 'Retry-After': String(seconds) } });
+    },
+  });
+  const cooldownProject = 'https://github.com/example/shared-cooldown/pull/1';
+  await Promise.all([limitedChecker(30)(cooldownProject), limitedChecker(60)(cooldownProject)]);
+  const persistedCooldown = await cooldown.findOne({ _id: 'github-project-checks' });
+  assert.equal(persistedCooldown.retryAt, cooldownTime + 60_000);
+
+  const cooldownSubmission = await mutate(student, 'POST', '/api/submissions', { week: 1, url: cooldownProject });
+  assert.equal(cooldownSubmission.status(), 201);
+  const cooldownId = (await cooldownSubmission.json())._id;
+  const limitedGrade = await mutate(student, 'POST', '/api/submissions/' + cooldownId + '/autograde');
+  assert.equal(limitedGrade.status(), 429);
+  const limitedBody = await limitedGrade.json();
+  assert.equal(limitedBody.code, 'github_rate_limited');
+  assert(limitedBody.retryAfter > 0 && limitedBody.retryAfter <= 60);
+  assert.equal(limitedGrade.headers()['retry-after'], String(limitedBody.retryAfter));
+  const cooldownRecord = await projects.findOne({ _id: new mongoose.Types.ObjectId(cooldownId) });
+  assert.equal(cooldownRecord.autograde, undefined);
+  console.log('The signed-in grading API honored the longest cooldown saved by separate checker instances.');
   await recovery.close();
   console.log('Password recovery passed, including one-time links and session revocation.');
   console.log('Signed-in password change passed, including current-password checks and session rotation.');
