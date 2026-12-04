@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import { fileURLToPath } from 'node:url';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import express from 'express';import helmet from 'helmet';import cookieParser from 'cookie-parser';import rateLimit from 'express-rate-limit';import mongoose from 'mongoose';import bcrypt from 'bcryptjs';import jwt from 'jsonwebtoken';import Stripe from 'stripe';import {z} from 'zod';
 import {User,Progress,Lesson,Cohort,Seat,Submission,Payment,CohortApplication} from './models.js';
 import {courseLessons} from './course.js';
@@ -98,23 +98,39 @@ app.use(express.json({limit:'32kb'}));app.use('/api/auth',rateLimit({windowMs:15
 const wrap=f=>(req,res,next)=>Promise.resolve(f(req,res,next)).catch(next);const safeUser=u=>({id:String(u._id),name:u.name,email:u.email,role:u.role,plan:u.plan});
 const cookieOptions={httpOnly:true,sameSite:'lax',secure:process.env.NODE_ENV==='production',path:'/',maxAge:7*864e5};
 const csrfOptions={sameSite:'lax',secure:process.env.NODE_ENV==='production',path:'/',maxAge:7*864e5};
-const issue=(res,user)=>{res.cookie('academy_session',jwt.sign({id:String(user._id)},process.env.JWT_SECRET,{expiresIn:'7d'}),cookieOptions);res.cookie('academy_csrf',randomBytes(32).toString('hex'),csrfOptions);res.json({user:safeUser(user)})};
+const sessionCookie = '__session';
+const csrfToken = session => createHmac('sha256', process.env.JWT_SECRET).update('academy-csrf:').update(session).digest('hex');
+const setSessionCookies = (res, session) => {
+  res.cookie(sessionCookie, session, cookieOptions);
+  res.cookie('academy_csrf', csrfToken(session), csrfOptions);
+};
+const issue=(res,user)=>{
+  const session = jwt.sign({id:String(user._id),version:user.sessionVersion??0},process.env.JWT_SECRET,{expiresIn:'7d'});
+  setSessionCookies(res, session);
+  res.json({user:safeUser(user)});
+};
 const csrf=(req,res,next)=>{
   const supplied=req.get('x-csrf-token')||'';
-  const cookie=req.cookies.academy_csrf||'';
-  if(!/^[a-f0-9]{64}$/.test(supplied)||!cookie||supplied.length!==cookie.length||!timingSafeEqual(Buffer.from(supplied),Buffer.from(cookie)))return res.status(403).json({error:'Refresh the page and try again.'});
+  const session=req.cookies[sessionCookie];
+  if(!/^[a-f0-9]{64}$/.test(supplied)||typeof session!=='string'||!session||!timingSafeEqual(Buffer.from(supplied),Buffer.from(csrfToken(session))))return res.status(403).json({error:'Refresh the page and try again.'});
   next();
 };
 app.use('/api', (req,res,next) => {
   if (!['GET','HEAD','OPTIONS'].includes(req.method) || req.path === '/payments/webhook') return next();
-  if (!req.cookies.academy_csrf) res.cookie('academy_csrf',randomBytes(32).toString('hex'),csrfOptions);
+  res.set('Cache-Control', 'private, no-store');
+  const session = req.cookies[sessionCookie];
+  if (typeof session === 'string' && session) {
+    res.cookie('academy_csrf', csrfToken(session), csrfOptions);
+  } else {
+    setSessionCookies(res, randomBytes(32).toString('hex'));
+  }
   next();
 });
 app.use('/api', (req,res,next) => {
   if (['GET','HEAD','OPTIONS'].includes(req.method) || req.path === '/payments/webhook') return next();
   csrf(req,res,next);
 });
-const auth=wrap(async(req,res,next)=>{try{const token=req.cookies.academy_session;if(!token)return res.sendStatus(401);const payload=jwt.verify(token,process.env.JWT_SECRET);const user=await User.findById(payload.id);if(!user)return res.sendStatus(401);req.user=user;next()}catch{return res.sendStatus(401)}});
+const auth=wrap(async(req,res,next)=>{try{const token=req.cookies[sessionCookie];if(!token)return res.sendStatus(401);const payload=jwt.verify(token,process.env.JWT_SECRET);const user=await User.findById(payload.id);if(!user)return res.sendStatus(401);req.user=user;next()}catch{return res.sendStatus(401)}});
 const instructor=(req,res,next)=>req.user.role==='instructor'?next():res.sendStatus(403);
 const paid=(req,res,next)=>req.user.plan==='free'?res.status(403).json({error:'Enroll to access paid lessons'}):next();
 const parse=(schema,body)=>{const v=schema.safeParse(body);if(!v.success){const e=new Error('Invalid input');e.status=400;throw e}return v.data};
@@ -162,7 +178,7 @@ app.get('/api/instructor/cohort-applications', auth, instructor, wrap(async (req
 const authSchema=z.object({email:z.string().email().max(200),password:z.string().min(8).max(128)});
 app.post('/api/auth/register',csrf,wrap(async(req,res)=>{const d=parse(authSchema.extend({name:z.string().trim().min(2).max(80)}),req.body);const email=d.email.toLowerCase();if(await User.exists({email}))return res.status(409).json({error:'Account already exists'});const user=await User.create({name:d.name,email,passwordHash:await bcrypt.hash(d.password,12)});issue(res,user)}));
 app.post('/api/auth/login',csrf,wrap(async(req,res)=>{const d=parse(authSchema,req.body);const user=await User.findOne({email:d.email.toLowerCase()});if(!user||!await bcrypt.compare(d.password,user.passwordHash))return res.status(401).json({error:'Incorrect email or password'});issue(res,user)}));
-app.post('/api/auth/logout',csrf,(req,res)=>{res.clearCookie('academy_session',{path:'/',sameSite:'lax',secure:process.env.NODE_ENV==='production'});res.clearCookie('academy_csrf',{path:'/',sameSite:'lax',secure:process.env.NODE_ENV==='production'});res.json({ok:true})});
+app.post('/api/auth/logout',(req,res)=>{setSessionCookies(res,randomBytes(32).toString('hex'));res.json({ok:true})});
 app.get('/api/auth/me',auth,(req,res)=>res.json({user:safeUser(req.user)}));
 app.get('/api/curriculum',(req,res)=>res.json(curriculum.map(([title,project],i)=>({week:i+1,title,project}))));
 app.get('/api/lessons',auth,paid,wrap(async(req,res)=>{
