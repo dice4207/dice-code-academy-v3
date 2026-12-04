@@ -8,6 +8,7 @@
                     "preview":  "vite preview",
                     "test:starter":  "node scripts/test-starter.mjs",
                     "test:capstone":  "node scripts/test-capstone.mjs",
+                    "test:staging":  "node --use-system-ca scripts/test-staging.mjs",
                     "build:offline-labs":  "node scripts/build-offline-lab-pack.mjs"
                 },
     "dependencies":  {

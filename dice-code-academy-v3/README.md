@@ -105,6 +105,19 @@ Before a public launch:
 
 Cloud Run requires a billing-enabled Google Cloud project. Stripe Tax is not enabled in the Academy Checkout code yet; do not assume tax is collected until the business confirms its registrations and tax behavior. Keep test keys and prices in staging so visitors to the production site cannot mistake test checkout for live enrollment.
 
+### Verify the staging release
+
+From the Academy app directory, build the client and run the read-only smoke test against the deployed staging site.
+
+```powershell
+npm.cmd run build --prefix client
+npm.cmd run test:staging --prefix client
+```
+
+The test compares the deployed homepage and assets to the local build, checks API health and sign-in requirements, and opens the free course in mobile Chrome. Set `ACADEMY_STAGING_ORIGIN` to check a different HTTPS preview origin.
+
+After deploying, open **Actions → Academy staging smoke test → Run workflow** in GitHub to run the same checks from a clean checkout. Changes to the smoke test or its workflow also trigger it on `main`. Select the ref that matches the deployed frontend when running manually.
+
 ## Features
 
 - Free no-login HTML lesson with retries, hints, and sandboxed HTML preview
