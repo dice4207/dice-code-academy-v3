@@ -23,7 +23,17 @@ const cohortApplication = new Schema({
 cohortApplication.index({ cohort: 1, email: 1 }, { unique: true });
 cohortApplication.index({ cohort: 1, createdAt: -1, _id: -1 });
 export const CohortApplication = model('AcademyCohortApplication', cohortApplication);
-export const User=model('AcademyUser',new Schema({name:{type:String,required:true},email:{type:String,required:true,unique:true,lowercase:true},passwordHash:{type:String,required:true},emailVerifiedAt:Date,signInAlerts:{type:Boolean,default:false},emailVerificationHash:{type:String,index:{sparse:true}},emailVerificationExpiresAt:Date,emailVerificationSentAt:Date,passwordResetHash:{type:String,index:{sparse:true}},passwordResetExpiresAt:Date,passwordResetSentAt:Date,sessionVersion:{type:Number,default:0},lastSignInAt:Date,previousSignInAt:Date,recentSignIns:{type:[Date],default:undefined},passwordChangedAt:Date,otherSessionsRevokedAt:Date,role:{type:String,enum:['student','instructor'],default:'student'},plan:{type:String,enum:['free','self','mentored'],default:'free'},manualPlan:{type:String,enum:['free','self','mentored']},stripeCustomerId:String},{timestamps:true}));
+const certificateMailingAddress = new Schema({
+  recipient: { type: String, required: true, maxlength: 100 },
+  line1: { type: String, required: true, maxlength: 150 },
+  line2: { type: String, maxlength: 150 },
+  city: { type: String, required: true, maxlength: 100 },
+  region: { type: String, maxlength: 100 },
+  postalCode: { type: String, maxlength: 30 },
+  country: { type: String, required: true, maxlength: 100 },
+}, { _id: false });
+
+export const User=model('AcademyUser',new Schema({name:{type:String,required:true},email:{type:String,required:true,unique:true,lowercase:true},passwordHash:{type:String,required:true},emailVerifiedAt:Date,signInAlerts:{type:Boolean,default:false},emailVerificationHash:{type:String,index:{sparse:true}},emailVerificationExpiresAt:Date,emailVerificationSentAt:Date,passwordResetHash:{type:String,index:{sparse:true}},passwordResetExpiresAt:Date,passwordResetSentAt:Date,sessionVersion:{type:Number,default:0},lastSignInAt:Date,previousSignInAt:Date,recentSignIns:{type:[Date],default:undefined},passwordChangedAt:Date,otherSessionsRevokedAt:Date,role:{type:String,enum:['student','instructor'],default:'student'},plan:{type:String,enum:['free','self','mentored'],default:'free'},manualPlan:{type:String,enum:['free','self','mentored']},stripeCustomerId:String,certificateMailingAddress:{type:certificateMailingAddress,select:false}},{timestamps:true}));
 export const Progress=model('AcademyProgress',new Schema({user:{type:Schema.Types.ObjectId,ref:'AcademyUser',required:true},week:{type:Number,min:1,max:8,required:true},completed:{type:Boolean,default:false},capstoneChecks:{type:[String],default:undefined}},{timestamps:true}));Progress.schema.index({user:1,week:1},{unique:true});
 export const Lesson=model('AcademyLesson',new Schema({week:{type:Number,min:1,max:8,required:true},title:{type:String,required:true},content:{type:String,default:''},published:{type:Boolean,default:false}},{timestamps:true}));
 const cohortSession = new Schema({ day: { type: String, required: true }, minutes: { type: Number, min: 1, required: true } }, { _id: false });

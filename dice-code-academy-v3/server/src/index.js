@@ -476,6 +476,61 @@ app.post('/api/account/revoke-other-sessions', accountSecurityLimit, auth, wrap(
 }));
 app.post('/api/auth/logout',(req,res)=>{setSessionCookies(res,randomBytes(32).toString('hex'));res.json({ok:true})});
 app.get('/api/auth/me',auth,(req,res)=>res.json({user:safeUser(req.user)}));
+const certificateAddressFields = z.object({
+  recipient: z.string().trim().min(1).max(100),
+  line1: z.string().trim().min(1).max(150),
+  line2: z.string().trim().max(150).default(''),
+  city: z.string().trim().min(1).max(100),
+  region: z.string().trim().max(100).default(''),
+  postalCode: z.string().trim().max(30).default(''),
+  country: z.string().trim().min(1).max(100),
+}).strict();
+
+const certificateGraduate = wrap(async (req, res, next) => {
+  if (req.user.role !== 'student' || req.user.plan === 'free') return res.sendStatus(403);
+  const recent = await Submission.find({ user: req.user.id }).select('week status')
+    .sort({ createdAt: -1 }).limit(100).lean();
+  const latest = new Map();
+  for (const item of recent) if (!latest.has(item.week)) latest.set(item.week, item.status);
+  if (!curriculum.every((_, index) => latest.get(index + 1) === 'reviewed')) {
+    return res.status(403).json({ error: 'Mailing requests open after all eight projects are reviewed.' });
+  }
+  next();
+});
+
+function privateResponse(req, res, next) {
+  res.set('Cache-Control', 'private, no-store');
+  next();
+}
+
+app.get('/api/account/certificate-mailing', privateResponse, auth, certificateGraduate, wrap(async (req, res) => {
+  const student = await User.findById(req.user.id).select('certificateMailingAddress').lean();
+  res.json({ address: student?.certificateMailingAddress ?? null });
+}));
+
+app.put('/api/account/certificate-mailing', privateResponse, auth, certificateGraduate, wrap(async (req, res) => {
+  const address = parse(certificateAddressFields, req.body);
+  await User.updateOne({ _id: req.user.id }, { $set: { certificateMailingAddress: address } }, { runValidators: true });
+  res.json({ address });
+}));
+
+app.delete('/api/account/certificate-mailing', privateResponse, auth, wrap(async (req, res) => {
+  await User.updateOne({ _id: req.user.id }, { $unset: { certificateMailingAddress: 1 } });
+  res.sendStatus(204);
+}));
+
+app.get('/api/instructor/certificate-mailing', privateResponse, auth, instructor, wrap(async (req, res) => {
+  const filter = { certificateMailingAddress: { $exists: true }, role: 'student' };
+  if (req.query.after !== undefined) {
+    if (typeof req.query.after !== 'string' || !mongoose.isObjectIdOrHexString(req.query.after)) return res.sendStatus(400);
+    filter._id = { $lt: req.query.after };
+  }
+  const pageSize = 30;
+  const students = await User.find(filter).select('name email certificateMailingAddress')
+    .sort({ _id: -1 }).limit(pageSize + 1).lean();
+  const requests = students.slice(0, pageSize);
+  res.json({ requests, next: students.length > pageSize ? requests.at(-1)._id : null });
+}));
 app.get('/api/curriculum',(req,res)=>res.json(curriculum.map(([title,project],i)=>({week:i+1,title,project}))));
 app.get('/api/lessons',auth,paid,wrap(async(req,res)=>{
   const authoredLessons = await Lesson.find(req.user.role==='instructor'?{}:{published:true}).sort({week:1}).lean();

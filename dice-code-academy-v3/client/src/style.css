@@ -377,6 +377,13 @@ select:focus-visible {
 }
 .certificate-date { inset: 82.5% 10.5% 13.4% 64.5%; font-size: 2cqw; }
 .certificate-print { display: none; }
+.certificate-mailing { margin-top: 1.25rem; }
+.certificate-mailing h4 { margin: 0; }
+.certificate-mailing fieldset { display: grid; gap: .8rem; padding: 0; border: 0; min-width: 0; }
+.certificate-mailing fieldset .actions { margin-top: 0; }
+.certificate-address-list { list-style: none; padding: 0; }
+.certificate-address-list li { padding: .75rem 0; border-bottom: 1px solid #2b3b50; }
+.certificate-address-list address { margin-top: .35rem; font-style: normal; overflow-wrap: anywhere; }
 @media print {
   body:has(.certificate-print) { background: white; }
   body:has(.certificate-print) > :not(.certificate-print) { display: none !important; }

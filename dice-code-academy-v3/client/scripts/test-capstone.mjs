@@ -763,6 +763,46 @@ try {
   await instructor.getByText('Security activity', { exact: true }).click();
   await instructor.getByText('Email verified · instructor@example.test', { exact: true }).waitFor();
   await instructor.getByRole('checkbox', { name: 'Email me about successful sign-ins' }).waitFor();
+  const mailingPath = '/api/account/certificate-mailing';
+  const mailingQueue = '/api/instructor/certificate-mailing';
+  assert.equal((await student.request.get(url + mailingPath)).status(), 403);
+  assert.equal((await student.request.get(url + mailingQueue)).status(), 403);
+  const graduate = await users.findOne({ email: 'student@example.test' });
+  const reviewedAt = new Date();
+  await mongoose.connection.collection('academysubmissions').insertMany(
+    Array.from({ length: 8 }, (_, index) => ({
+      user: graduate._id, week: index + 1, url: 'https://example.test/certificate-' + (index + 1),
+      status: 'reviewed', createdAt: reviewedAt, updatedAt: reviewedAt,
+    })),
+  );
+  await student.goto(url + '/#account');
+  await student.reload();
+  const certificate = student.locator('.course-certificate');
+  assert.equal(await certificate.locator('figcaption').textContent(), graduate.name);
+  const [certificateDownload] = await Promise.all([
+    student.waitForEvent('download'),
+    certificate.getByRole('button', { name: 'Download certificate' }).click(),
+  ]);
+  assert.equal(certificateDownload.suggestedFilename(), 'dice-jones-code-academy-certificate.png');
+  assert.equal((await readFile(await certificateDownload.path())).subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  await certificate.getByRole('button', { name: 'Enter mailing address' }).click();
+  await certificate.getByLabel('Street address or PO box').fill('101 Test Avenue');
+  await certificate.getByLabel('City or town').fill('Example City');
+  await certificate.getByLabel('Country').fill('United States');
+  await certificate.getByRole('button', { name: 'Save mailing address' }).click();
+  await certificate.getByText('Mailing address saved.', { exact: true }).waitFor();
+  const ownAddress = await student.request.get(url + mailingPath);
+  assert.equal(ownAddress.headers()['cache-control'], 'private, no-store');
+  assert.equal((await ownAddress.json()).address.line1, '101 Test Avenue');
+  await instructor.getByRole('button', { name: 'View mailing requests' }).click();
+  await instructor.getByText('101 Test Avenue', { exact: false }).waitFor();
+  assert.equal((await recovery.request.get(url + mailingPath)).status(), 403);
+  const profile = await (await student.request.get(url + '/api/auth/me')).json();
+  assert.equal(profile.user.certificateMailingAddress, undefined);
+  await certificate.getByRole('button', { name: 'Remove mailing request' }).click();
+  await certificate.getByText('Mailing request removed.', { exact: true }).waitFor();
+  assert.equal((await (await instructor.request.get(url + mailingQueue)).json()).requests.length, 0);
+  console.log('Named certificate download and private mailing-address workflow passed.');
   await recovery.close();
   console.log('Password recovery passed, including one-time links and session revocation.');
   console.log('Signed-in password change passed, including current-password checks and session rotation.');

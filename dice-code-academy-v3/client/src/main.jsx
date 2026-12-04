@@ -12,6 +12,7 @@ import { CohortSchedulePage, TaskFlowLab, TaskFlowOverview, WeekOneLab } from '.
 import CohortEnrollment from './CohortEnrollment.jsx';
 import CohortLaunch from './CohortLaunch.jsx';
 import CourseMenu from './CourseMenu.jsx';
+import { CertificateMailingForm, CertificateMailingQueue, downloadCertificate } from './CertificateMailing.jsx';
 import './cohort-enrollment.css';
 function readCsrfToken(){return document.cookie.split('; ').find(cookie=>cookie.startsWith('academy_csrf='))?.slice('academy_csrf='.length)||''}
 async function api(path,opts={}){const method=(opts.method||'GET').toUpperCase();const headers={'Content-Type':'application/json',...opts.headers};if(!['GET','HEAD','OPTIONS'].includes(method))headers['X-CSRF-Token']=readCsrfToken();const r=await fetch('/api'+path,{credentials:'same-origin',...opts,method,headers});const j=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(new Error(j.error||'Request failed'),{status:r.status,data:j});return j}
@@ -596,17 +597,36 @@ function CertificateArtwork({ name, date }) {
 }
 
 function CourseCertificate({ name, latestByWeek }) {
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState('');
   const reviews = curriculum.map((_, index) => latestByWeek.get(index + 1));
   if (!reviews.every(review => review?.status === 'reviewed')) return null;
   const reviewedDates = reviews.map(review => Date.parse(review.updatedAt));
   const date = reviewedDates.every(Number.isFinite) ? new Date(Math.max(...reviewedDates)) : null;
+
+  async function download() {
+    setDownloading(true);
+    setDownloadError('');
+    try {
+      await downloadCertificate(name, date);
+    } catch {
+      setDownloadError('Could not download your certificate. Please try again.');
+    } finally {
+      setDownloading(false);
+    }
+  }
 
   return <section className="course-certificate" aria-labelledby="certificate-title">
     <div className="eyebrow">COURSE COMPLETE</div>
     <h3 id="certificate-title">Congratulations, {name}!</h3>
     <p>Your projects for all eight weeks have been reviewed by your instructor.</p>
     <CertificateArtwork name={name} date={date}/>
-    <button type="button" className="outline" onClick={() => window.print()}>Print progress certificate</button>
+    <div className="actions">
+      <button type="button" disabled={downloading} onClick={download}>Download certificate</button>
+      <button type="button" className="outline" onClick={() => window.print()}>Print progress certificate</button>
+    </div>
+    {downloadError && <p role="alert" className="error">{downloadError}</p>}
+    <CertificateMailingForm api={api} name={name}/>
     {createPortal(<div className="certificate-print"><CertificateArtwork name={name} date={date}/></div>, document.body)}
   </section>;
 }
@@ -1266,7 +1286,7 @@ function LessonEditor() {
   </section>;
 }
 
-function Instructor({ rosterView, focusRoster, instructorId }){const [stats,setStats]=useState(null),[submissions,setSubmissions]=useState([]),[submissionTotal,setSubmissionTotal]=useState(0),[submissionPage,setSubmissionPage]=useState(1),[cohortName,setCohortName]=useState(''),[startDate,setStartDate]=useState(''),[meetingUrl,setMeetingUrl]=useState(''),[message,setMessage]=useState('');async function load(page=submissionPage){const [s,sub]=await Promise.all([api('/instructor/stats'),api('/submissions?page='+page)]);setStats(s);setSubmissions(sub.submissions);setSubmissionTotal(sub.total);setSubmissionPage(sub.page)}useEffect(()=>{load(1).catch(e=>setMessage(e.message))},[]);async function changeSubmissionPage(page){try{await load(page)}catch(e){setMessage(e.message)}}async function createCohort(e){e.preventDefault();try{await api('/instructor/cohorts',{method:'POST',body:JSON.stringify({name:cohortName,startDate,meetingUrl})});setMessage('Cohort created with a maximum of 10 seats.');setCohortName('');setStartDate('');setMeetingUrl('');await load()}catch(e){setMessage(e.message)}}return <section className="section"><div className="eyebrow">INSTRUCTOR PORTAL</div><h2>Instructor dashboard</h2><div className="actions"><a className="button outline" href="#cohort-launch">Cohort 1 launch checklist and applications</a><a className="button outline" href="#cohort-follow-ups">Due follow-ups{stats?.dueFollowUps !== undefined && ` (${stats.dueFollowUps})`}</a></div><div className="stats">{[['Students',stats?.students],['Mentored students',stats?.mentored],['Pending reviews',stats?.submissions],['Cohorts',stats?.cohorts]].map(([k,v])=><div className="stat" key={k}><strong>{v??'—'}</strong><span>{k}</span></div>)}</div><div className="split"><LessonEditor/><div className="panel"><h3>Schedule a live cohort</h3><p>Wednesday workshop (90 minutes) and Friday office hours (60 minutes) · 10 seats</p><form onSubmit={createCohort}><label>Cohort name<input required value={cohortName} onChange={e=>setCohortName(e.target.value)} placeholder="January MERN Cohort"/></label><label>Start date<input type="date" required value={startDate} onChange={e=>setStartDate(e.target.value)}/></label><label>Meeting link (optional)<input type="url" value={meetingUrl} onChange={e=>setMeetingUrl(e.target.value)} placeholder="https://zoom.us/j/..."/></label><button>Create cohort</button></form><p className="mini">Set specific meeting times and invite students separately. Meetings are hosted by your chosen video provider.</p></div></div><p><a href="#cohort-schedule">Weekly cohort schedule</a> · <a href="#lesson/week-1-lab">Week 1 lab and rubric</a></p><InstructorStudentProgress rosterView={rosterView} focusRoster={focusRoster}/><ReviewQueue submissions={submissions} total={submissionTotal} page={submissionPage} pageSize={100} onPageChange={changeSubmissionPage} onSaved={load} instructorId={instructorId}/>{message&&<p className="notice" role="status">{message}</p>}</section>}
+function Instructor({ rosterView, focusRoster, instructorId }){const [stats,setStats]=useState(null),[submissions,setSubmissions]=useState([]),[submissionTotal,setSubmissionTotal]=useState(0),[submissionPage,setSubmissionPage]=useState(1),[cohortName,setCohortName]=useState(''),[startDate,setStartDate]=useState(''),[meetingUrl,setMeetingUrl]=useState(''),[message,setMessage]=useState('');async function load(page=submissionPage){const [s,sub]=await Promise.all([api('/instructor/stats'),api('/submissions?page='+page)]);setStats(s);setSubmissions(sub.submissions);setSubmissionTotal(sub.total);setSubmissionPage(sub.page)}useEffect(()=>{load(1).catch(e=>setMessage(e.message))},[]);async function changeSubmissionPage(page){try{await load(page)}catch(e){setMessage(e.message)}}async function createCohort(e){e.preventDefault();try{await api('/instructor/cohorts',{method:'POST',body:JSON.stringify({name:cohortName,startDate,meetingUrl})});setMessage('Cohort created with a maximum of 10 seats.');setCohortName('');setStartDate('');setMeetingUrl('');await load()}catch(e){setMessage(e.message)}}return <section className="section"><div className="eyebrow">INSTRUCTOR PORTAL</div><h2>Instructor dashboard</h2><div className="actions"><a className="button outline" href="#cohort-launch">Cohort 1 launch checklist and applications</a><a className="button outline" href="#cohort-follow-ups">Due follow-ups{stats?.dueFollowUps !== undefined && ` (${stats.dueFollowUps})`}</a></div><div className="stats">{[['Students',stats?.students],['Mentored students',stats?.mentored],['Pending reviews',stats?.submissions],['Cohorts',stats?.cohorts]].map(([k,v])=><div className="stat" key={k}><strong>{v??'—'}</strong><span>{k}</span></div>)}</div><div className="split"><LessonEditor/><div className="panel"><h3>Schedule a live cohort</h3><p>Wednesday workshop (90 minutes) and Friday office hours (60 minutes) · 10 seats</p><form onSubmit={createCohort}><label>Cohort name<input required value={cohortName} onChange={e=>setCohortName(e.target.value)} placeholder="January MERN Cohort"/></label><label>Start date<input type="date" required value={startDate} onChange={e=>setStartDate(e.target.value)}/></label><label>Meeting link (optional)<input type="url" value={meetingUrl} onChange={e=>setMeetingUrl(e.target.value)} placeholder="https://zoom.us/j/..."/></label><button>Create cohort</button></form><p className="mini">Set specific meeting times and invite students separately. Meetings are hosted by your chosen video provider.</p></div></div><p><a href="#cohort-schedule">Weekly cohort schedule</a> · <a href="#lesson/week-1-lab">Week 1 lab and rubric</a></p><CertificateMailingQueue api={api}/><InstructorStudentProgress rosterView={rosterView} focusRoster={focusRoster}/><ReviewQueue submissions={submissions} total={submissionTotal} page={submissionPage} pageSize={100} onPageChange={changeSubmissionPage} onSaved={load} instructorId={instructorId}/>{message&&<p className="notice" role="status">{message}</p>}</section>}
 function AcademyHeader({ user }) {
   const headerRef = React.useRef(null);
 
