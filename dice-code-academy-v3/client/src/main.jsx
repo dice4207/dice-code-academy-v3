@@ -4,6 +4,7 @@ import StarterReview from './StarterReview.jsx';
 import JavaScriptLesson from './JavaScriptLesson.jsx';
 import CssLesson from './CssLesson.jsx';
 import React,{useCallback,useEffect,useId,useRef,useState} from 'react';import{createRoot}from'react-dom/client';import './style.css';import FreeLesson from './FreeLesson.jsx';
+import { createPortal } from 'react-dom';
 import { Eye, EyeOff } from 'lucide-react';
 import { curriculum } from './curriculum.js';
 import { taskFlowLabs } from './taskFlowLabs.js';
@@ -585,27 +586,28 @@ function writeProjectDraft(userId, week, draft, expected) {
   }
 }
 
+function CertificateArtwork({ name, date }) {
+  const nameSize = Math.min(5.6, 88 / Math.max(1, [...name].length));
+  return <figure className="certificate-artwork" aria-label="Dice Jones Code Academy certificate of completion">
+    <img src="/academy-certificate-template.png" width="1536" height="1024" alt="Certificate for completing the eight-week Full-Stack Development Boot Camp"/>
+    <figcaption className="certificate-name" style={{ '--certificate-name-size': nameSize + 'cqw' }}>{name}</figcaption>
+    {date && <time className="certificate-date" dateTime={date.toISOString()}>{date.toLocaleDateString()}</time>}
+  </figure>;
+}
+
 function CourseCertificate({ name, latestByWeek }) {
-  const reviewedWeeks = curriculum.filter((_, index) =>
-    latestByWeek.get(index + 1)?.status === 'reviewed',
-  ).length;
-  if (reviewedWeeks !== curriculum.length) return null;
+  const reviews = curriculum.map((_, index) => latestByWeek.get(index + 1));
+  if (!reviews.every(review => review?.status === 'reviewed')) return null;
+  const reviewedDates = reviews.map(review => Date.parse(review.updatedAt));
+  const date = reviewedDates.every(Number.isFinite) ? new Date(Math.max(...reviewedDates)) : null;
 
   return <section className="course-certificate" aria-labelledby="certificate-title">
     <div className="eyebrow">COURSE COMPLETE</div>
     <h3 id="certificate-title">Congratulations, {name}!</h3>
     <p>Your projects for all eight weeks have been reviewed by your instructor.</p>
+    <CertificateArtwork name={name} date={date}/>
     <button type="button" className="outline" onClick={() => window.print()}>Print progress certificate</button>
-    <article className="certificate-print" aria-label="Course progress certificate">
-      <div className="certificate-frame">
-        <p className="eyebrow">DICE JONES STUDIO · CODE ACADEMY</p>
-        <h1>Course Progress Certificate</h1>
-        <p>This recognizes that</p>
-        <h2>{name}</h2>
-        <p>completed the eight week MERN development course and received instructor review on all eight weekly projects, including the capstone.</p>
-        <p className="certificate-date">Issued {new Date().toLocaleDateString()}</p>
-      </div>
-    </article>
+    {createPortal(<div className="certificate-print"><CertificateArtwork name={name} date={date}/></div>, document.body)}
   </section>;
 }
 function Student({user,hash}){const [progress,setProgress]=useState([]),[lessons,setLessons]=useState([]),[cohorts,setCohorts]=useState([]),[classes,setClasses]=useState([]),[submissions,setSubmissions]=useState([]),[drafts,setDrafts]=useState(()=>readProjectDrafts(user.id)),[week,setWeek]=useState(()=>hash==='#submit-capstone'?8:drafts.lastWeek??1),[notice,setNotice]=useState(''),[ready,setReady]=useState(false);const submissionVersion=useRef(0);async function load(){const version=submissionVersion.current;const requests=[api('/progress'),api('/cohorts'),api('/my-classes'),api('/submissions')];if(user.plan!=='free')requests.push(api('/lessons'));const r=await Promise.all(requests);setProgress(r[0]);setCohorts(r[1]);setClasses(r[2]);if(version===submissionVersion.current)setSubmissions(r[3]);setLessons(r[4]||[]);setReady(true)}useEffect(()=>{load().catch(e=>setNotice(e.message))},[user.plan]);async function mark(n){try{const done=progress.some(p=>p.week===n&&p.completed);await api('/progress/'+n,{method:'PUT',body:JSON.stringify({completed:!done})});await load()}catch(e){setNotice(e.message)}}const submissionInFlight = useRef(false);

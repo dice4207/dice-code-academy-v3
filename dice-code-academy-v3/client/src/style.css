@@ -358,16 +358,29 @@ select:focus-visible {
 .setup-checklist input { flex: 0 0 auto; width: 1.15rem; height: 1.15rem; margin: .15rem 0 0; accent-color: #f5a543; }
 .course-certificate { margin: 2rem 0; padding: 1.25rem; border: 1px solid #52647c; border-radius: .8rem; background: #111a28; }
 .course-certificate h3 { margin: .35rem 0; }
+.certificate-artwork { position: relative; container-type: inline-size; width: 100%; margin: 1rem 0; }
+.certificate-artwork img { display: block; width: 100%; height: auto; }
+.certificate-name, .certificate-date {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  color: #161008;
+  font-family: Georgia, serif;
+}
+.certificate-name {
+  inset: 41.4% 24% 49.1%;
+  font-size: var(--certificate-name-size);
+  font-style: italic;
+  line-height: 1;
+  overflow-wrap: anywhere;
+}
+.certificate-date { inset: 82.5% 10.5% 13.4% 64.5%; font-size: 2cqw; }
 .certificate-print { display: none; }
 @media print {
-  body * { visibility: hidden !important; }
-  .certificate-print, .certificate-print * { visibility: visible !important; }
-  .certificate-print { display: block; position: fixed; inset: 0; padding: 1rem; background: white; color: #172235; }
-  .certificate-frame { height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 3rem; border: 6px double #b47a24; }
-  .certificate-frame .eyebrow { color: #76521d; letter-spacing: .12em; }
-  .certificate-frame h1 { margin: 1.5rem 0; font-size: 2.5rem; }
-  .certificate-frame h2 { min-width: 60%; margin: .5rem; padding: 0 1rem .5rem; border-bottom: 1px solid #b47a24; font: 400 2rem Georgia, serif; }
-  .certificate-frame > p:not(.eyebrow) { max-width: 42rem; font-size: 1.15rem; line-height: 1.7; }
-  .certificate-frame .certificate-date { margin-top: 2rem; font-size: .9rem; }
+  body:has(.certificate-print) { background: white; }
+  body:has(.certificate-print) > :not(.certificate-print) { display: none !important; }
+  .certificate-print { display: block; print-color-adjust: exact; }
+  .certificate-print .certificate-artwork { margin: 0; break-inside: avoid; }
   @page { size: landscape; margin: .5in; }
 }
