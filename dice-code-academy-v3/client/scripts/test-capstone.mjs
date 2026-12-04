@@ -15,6 +15,10 @@ import { autogradeUpdate, createProjectChecker } from '../../server/src/project-
 
 const mongoose = createRequire(new URL('../../server/package.json', import.meta.url))('mongoose');
 const Stripe = createRequire(new URL('../../server/package.json', import.meta.url))('stripe');
+const suppliedMongoPort = process.env.ACADEMY_TEST_MONGO_PORT;
+if (suppliedMongoPort && (!/^\d+$/.test(suppliedMongoPort) || Number(suppliedMongoPort) < 1 || Number(suppliedMongoPort) > 65535)) {
+  throw new Error('ACADEMY_TEST_MONGO_PORT must be a valid local TCP port.');
+}
 const temp = await mkdtemp(join(resolve(tmpdir()), 'academy-capstone-test-'));
 const children = [];
 let frontend, browser;
@@ -38,18 +42,24 @@ function start(command, args, options) {
 }
 
 try {
-  const mongoPort = await unusedPort();
-  const dbPath = join(temp, 'mongo');
-  await mkdir(dbPath);
-  const mongo = start(process.env.ACADEMY_MONGOD || 'mongod', [
-    '--dbpath', dbPath, '--bind_ip', '127.0.0.1', '--port', String(mongoPort),
-    '--wiredTigerCacheSizeGB', '0.25',
-  ]);
-  const mongoUri = 'mongodb://127.0.0.1:' + mongoPort + '/capstone_test';
+  const mongoPort = suppliedMongoPort || await unusedPort();
+  let mongo;
+  if (!suppliedMongoPort) {
+    const dbPath = join(temp, 'mongo');
+    await mkdir(dbPath);
+    mongo = start(process.env.ACADEMY_MONGOD || 'mongod', [
+      '--dbpath', dbPath, '--bind_ip', '127.0.0.1', '--port', String(mongoPort),
+      '--wiredTigerCacheSizeGB', '0.25',
+    ]);
+  }
+  const mongoDatabase = 'capstone_test_' + randomBytes(8).toString('hex');
+  const mongoUri = 'mongodb://127.0.0.1:' + mongoPort + '/' + mongoDatabase;
   try {
     await mongoose.connect(mongoUri, { serverSelectionTimeoutMS: 8000 });
   } catch (error) {
-    throw new Error('Could not start MongoDB. Set ACADEMY_MONGOD to the mongod executable. ' + mongo.failure, { cause: error });
+    const message = mongo ? 'Could not start MongoDB. Set ACADEMY_MONGOD to the mongod executable. ' + mongo.failure :
+      'Could not connect to MongoDB on local test port ' + mongoPort + '.';
+    throw new Error(message, { cause: error });
   }
 
   const apiPort = await unusedPort();
@@ -1188,15 +1198,19 @@ try {
       frontend.httpServer.close();
       frontend.httpServer.closeAllConnections();
     }
-    await mongoose.disconnect();
   } finally {
-    for (const { child } of children.reverse()) {
-      if (child.pid && child.exitCode === null && child.signalCode === null) {
-        const closed = once(child, 'close');
-        child.kill();
-        await closed;
+    try {
+      for (const { child } of children.reverse()) {
+        if (child.pid && child.exitCode === null && child.signalCode === null) {
+          const closed = once(child, 'close');
+          child.kill();
+          await closed;
+        }
       }
+      if (suppliedMongoPort && mongoose.connection.readyState === 1) await mongoose.connection.dropDatabase();
+    } finally {
+      await mongoose.disconnect();
+      await rm(temp, { recursive: true, force: true });
     }
-    await rm(temp, { recursive: true, force: true });
   }
 }

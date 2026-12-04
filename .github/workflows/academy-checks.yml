@@ -1,0 +1,59 @@
+name: Academy checks
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/academy-checks.yml
+      - dice-code-academy-v3/**
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/academy-checks.yml
+      - dice-code-academy-v3/**
+
+permissions:
+  contents: read
+
+jobs:
+  academy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: dice-code-academy-v3
+    services:
+      mongodb:
+        image: mongo:7.0
+        ports:
+          - 27017/tcp
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      ACADEMY_BROWSER_CHANNEL: chromium
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            dice-code-academy-v3/client/package-lock.json
+            dice-code-academy-v3/server/package-lock.json
+      - run: npm ci --prefix server
+      - run: npm ci --prefix client
+      - name: Install Chromium
+        working-directory: dice-code-academy-v3/client
+        run: npx --no-install playwright-core install --with-deps chromium
+      - name: Server tests
+        run: node --test server/test/*.test.js
+      - name: Free course browser test
+        run: npm run test:starter --prefix client
+      - name: Capstone browser test and production build
+        env:
+          ACADEMY_TEST_MONGO_PORT: ${{ job.services.mongodb.ports['27017'] }}
+        run: npm run test:capstone --prefix client

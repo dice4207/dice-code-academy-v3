@@ -118,6 +118,8 @@ The test compares the deployed homepage and assets to the local build, checks AP
 
 After deploying, open **Actions → Academy staging smoke test → Run workflow** in GitHub to run the same checks from a clean checkout. Changes to the smoke test or its workflow also trigger it on `main`. Select the ref that matches the deployed frontend when running manually.
 
+For Academy pull requests and pushes to `main`, **Academy checks** runs the server tests, free course, and capstone, including the production build. GitHub Actions supplies a temporary local MongoDB service for the capstone.
+
 ## Features
 
 - Free no-login HTML lesson with retries, hints, and sandboxed HTML preview
