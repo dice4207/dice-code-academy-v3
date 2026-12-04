@@ -85,7 +85,7 @@ jobs:
           set -euo pipefail
           artifact="${RUNNER_TEMP}/academy-api"
           mkdir -p "$artifact"
-          git archive --format=tar.gz --output="$artifact/source.tar.gz" "${GITHUB_SHA}:dice-code-academy-v3" \
+          git -C "$GITHUB_WORKSPACE" archive --format=tar.gz --output="$artifact/source.tar.gz" "${GITHUB_SHA}:dice-code-academy-v3" \
             Dockerfile .dockerignore server/package.json server/package-lock.json server/src server/resources \
             client/src/curriculum.js client/src/cohortSchedule.js client/src/taskFlowLabs.js client/src/githubPullRequest.js
           cd "$artifact"
