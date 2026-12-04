@@ -316,6 +316,33 @@ try {
   for (let week = 1; week <= 7; week++) {
     assert((await mutate(student, 'PUT', '/api/progress/' + week, { completed: true })).ok());
   }
+  await student.goto(url + '/#lesson/week-2-lab');
+  const gridLab = student.getByRole('region', { name: 'Find the grid breakpoint', exact: true });
+  const previewWidth = gridLab.getByRole('combobox', { name: 'Preview width', exact: true });
+  const gridBreakpoint = gridLab.getByRole('combobox', { name: 'Two-column breakpoint', exact: true });
+  const gridFrame = gridLab.frameLocator('iframe[title="Task grid preview"]');
+  const taskGrid = gridFrame.locator('.task-grid');
+  await gridFrame.getByText('One column', { exact: true }).waitFor();
+  assert.deepEqual(await taskGrid.evaluate(element => ({
+    width: window.innerWidth, columns: getComputedStyle(element).gridTemplateColumns.split(' ').length,
+    overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+  })), { width: 320, columns: 1, overflow: false });
+  await previewWidth.selectOption('1024');
+  await gridFrame.getByText('Two columns', { exact: true }).waitFor();
+  assert.deepEqual(await taskGrid.evaluate(element => ({
+    width: window.innerWidth, columns: getComputedStyle(element).gridTemplateColumns.split(' ').length,
+  })), { width: 1024, columns: 2 });
+  await previewWidth.selectOption('640');
+  await gridFrame.getByText('One column', { exact: true }).waitFor();
+  await gridBreakpoint.selectOption('640');
+  await gridFrame.getByText('Two columns', { exact: true }).waitFor();
+  assert.deepEqual(await taskGrid.evaluate(element => ({
+    width: window.innerWidth, columns: getComputedStyle(element).gridTemplateColumns.split(' ').length,
+  })), { width: 640, columns: 2 });
+  await gridLab.getByText('Show the CSS', { exact: true }).click();
+  await gridLab.getByText(/@media \(min-width: 640px\)/).waitFor();
+  console.log('Week 2 responsive grid lab passed real viewport, breakpoint, and overflow checks.');
+
   await student.goto(url + '/#lesson/week-3-lab');
   const functionLab = student.getByRole('region', { name: 'Predict the task function', exact: true });
   const practiceFunction = functionLab.getByRole('combobox', { name: 'Practice function', exact: true });

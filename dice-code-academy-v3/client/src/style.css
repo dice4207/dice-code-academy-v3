@@ -318,6 +318,18 @@ section[id] {
   vertical-align: top;
 }
 .lab-rubric thead { background: #223147; }
+.responsive-lab-preview {
+  margin-block: 1rem;
+  overflow: hidden;
+  border: 1px solid #43536b;
+  border-radius: 8px;
+  background: #0b101b;
+}
+.responsive-lab-preview iframe {
+  display: block;
+  border: 0;
+  transform-origin: top left;
+}
 @media (max-width: 500px) {
   .lesson-article { padding: 18px; }
   .lesson-pagination > a { flex-basis: 100%; }
