@@ -316,6 +316,29 @@ try {
   for (let week = 1; week <= 7; week++) {
     assert((await mutate(student, 'PUT', '/api/progress/' + week, { completed: true })).ok());
   }
+  await student.goto(url + '/#lesson/week-4-lab');
+  const quoteLab = student.getByRole('region', { name: 'Follow an async quote request', exact: true });
+  const quoteScenario = quoteLab.getByRole('combobox', { name: 'Quote scenario', exact: true });
+  const fetchQuote = quoteLab.getByRole('button', { name: 'Fetch quote', exact: true });
+  const quoteStatus = quoteLab.getByRole('status');
+  await fetchQuote.click();
+  await quoteStatus.getByText('Loading quote…', { exact: true }).waitFor();
+  assert(await quoteLab.getByRole('button', { name: 'Fetching quote…', exact: true }).isDisabled());
+  assert(await quoteScenario.isDisabled());
+  await quoteStatus.getByText(/^200 OK/).waitFor();
+  await quoteScenario.selectOption('retry');
+  await fetchQuote.click();
+  await quoteStatus.getByText(/^503 Service Unavailable/).waitFor();
+  await quoteLab.getByRole('button', { name: 'Retry quote', exact: true }).click();
+  await quoteStatus.getByText(/^200 OK/).waitFor();
+  await fetchQuote.click();
+  await quoteStatus.getByText('Loading quote…', { exact: true }).waitFor();
+  await quoteLab.getByRole('button', { name: 'Reset quote exercise', exact: true }).click();
+  await student.clock.fastForward(1_500);
+  await quoteStatus.getByText('Ready to fetch a quote.', { exact: true }).waitFor();
+  assert.equal(await quoteScenario.inputValue(), 'success');
+  console.log('Week 4 async quote lab passed loading, failure, retry, and reset checks.');
+
   await student.goto(url + '/#lesson/week-5-lab');
   const stateLab = student.getByRole('region', { name: 'Follow React state', exact: true });
   const renderedTasks = stateLab.getByRole('region', { name: 'Rendered tasks', exact: true });
