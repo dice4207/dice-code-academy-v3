@@ -704,6 +704,13 @@ app.post('/api/submissions/:id/autograde', privateResponse, auth, projectCheckLi
   if (!submission) return res.sendStatus(404);
   const checkedAt = new Date();
   const result = await checkProject(submission.url);
+  if (result.status === 'rateLimited') {
+    return res.set('Retry-After', String(result.retryAfter)).status(429).json({
+      error: 'GitHub has temporarily limited project checks.',
+      code: 'github_rate_limited',
+      retryAfter: result.retryAfter,
+    });
+  }
   if (result.status === 'unavailable') {
     return res.status(503).json({ error: 'GitHub is unavailable for grading right now. Try again shortly.' });
   }

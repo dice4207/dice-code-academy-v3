@@ -947,10 +947,14 @@ try {
   console.log('Named certificate download and private mailing-address workflow passed.');
   let gradingChecks = 0;
   await student.clock.install();
-  const gradingStatuses = ['missing', 'pending', 'passed', 'failed', 'failed'];
+  const gradingStatuses = ['missing', 'pending', 'passed', 'rateLimited', 'failed', 'failed'];
   await student.route('**/api/submissions/*/autograde', async route => {
     const id = new URL(route.request().url()).pathname.split('/').at(-2);
     const status = gradingStatuses[gradingChecks++];
+    if (status === 'rateLimited') return route.fulfill({
+      status: 429, headers: { 'Retry-After': '60' },
+      json: { error: 'GitHub has temporarily limited project checks.', code: 'github_rate_limited', retryAfter: 60 },
+    });
     const autograde = { status, sha: (status === 'failed' ? 'b' : 'a').repeat(40), checkedAt: new Date() };
     if (autograde.status === 'failed') {
       autograde.failedJob = 'grade';
@@ -979,19 +983,25 @@ try {
   assert.equal(new URL(student.url()).hash, '#' + await gradedRow.getAttribute('id'));
   await student.clock.fastForward(180_000);
   assert.equal(gradingChecks, 3);
-  await gradedRow.getByRole('button', { name: 'Refresh GitHub result' }).click();
+  const recheckGrade = gradedRow.getByRole('button', { name: 'Refresh GitHub result' });
+  await recheckGrade.click();
+  await gradedRow.getByRole('alert').filter({ hasText: 'GitHub has temporarily limited project checks.' }).waitFor();
+  await gradedRow.getByText(/GitHub checks passed.*Commit aaaaaaa/).waitFor();
+  assert(await recheckGrade.isDisabled());
+  await student.clock.fastForward(61_000);
+  await recheckGrade.click();
   await gradedRow.getByText(/GitHub checks failed/).waitFor();
   await gradedRow.getByRole('listitem').filter({ hasText: 'Failed step Run automated grading tests' }).waitFor();
   assert.equal(await gradedRow.getByRole('link', { name: 'View grading run' }).getAttribute('href'),
     'https://github.com/example/taskflow/actions/runs/42');
-  assert.equal(gradingChecks, 4);
+  assert.equal(gradingChecks, 5);
   await gradedRow.getByRole('button', { name: 'Refresh GitHub result' }).click();
   const attempts = gradedRow.locator('details').filter({ hasText: 'Recent grading attempts' });
   await attempts.getByText('Recent grading attempts', { exact: true }).click();
   assert.equal(await attempts.getByRole('listitem').count(), 2);
   await attempts.getByText(/Checks passed.*aaaaaaa/).waitFor();
   await attempts.getByText(/Checks failed.*bbbbbbb/).waitFor();
-  assert.equal(gradingChecks, 5);
+  assert.equal(gradingChecks, 6);
   await student.reload();
   await roadmapGrade.filter({ hasText: 'Checks failed' }).waitFor();
   await gradedRow.getByRole('listitem').filter({ hasText: 'Failed job grade' }).waitFor();

@@ -23,10 +23,60 @@ export function autogradeUpdate(result) {
   return [{ $set: { autograde: { $mergeObjects: [{ $literal: result }, { attempts }] } } }];
 }
 
-export async function checkProject(url, request = fetch) {
-  const parts = githubPullRequest(url);
-  if (!parts) return { status: 'unsupported' };
-  const [, owner, repo, number] = parts;
+export function createProjectChecker(request = fetch, now = Date.now) {
+  const inFlight = new Map();
+  let retryAt = 0;
+  let limitCount = 0;
+  const rateLimited = () => ({ status: 'rateLimited', retryAfter: Math.max(1, Math.ceil((retryAt - now()) / 1000)) });
+
+  async function requestGitHub(url, options) {
+    if (retryAt > now()) throw new Error('GitHub rate limit is active');
+    const response = await request(url, options);
+    if (response.status !== 403 && response.status !== 429) return response;
+
+    const headers = response.headers;
+    const exhausted = headers.get('x-ratelimit-remaining') === '0';
+    const retryAfter = Number(headers.get('retry-after'));
+    const resetAt = exhausted ? Number(headers.get('x-ratelimit-reset')) * 1000 : 0;
+    const limited = response.status === 429 || exhausted || retryAfter > 0 ||
+      /rate limit/i.test(await response.clone().text());
+    if (limited) {
+      const wait = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 0;
+      const time = now();
+      const reset = Number.isFinite(resetAt) && resetAt > time ? resetAt : 0;
+      const fallback = !wait && !reset ? Math.min(15 * 60_000, 60_000 * 2 ** limitCount) : 0;
+      limitCount += 1;
+      retryAt = Math.max(retryAt, time + wait, reset, time + fallback);
+    }
+    return response;
+  }
+
+  return async url => {
+    const parts = githubPullRequest(url);
+    if (!parts) return { status: 'unsupported' };
+    if (retryAt > now()) return rateLimited();
+    const [, owner, repo, number] = parts;
+    const key = owner.toLowerCase() + '/' + repo.toLowerCase() + '/' + number;
+    const existing = inFlight.get(key);
+    if (existing) return existing;
+
+    const lookup = lookupProject(owner, repo, number, requestGitHub).then(result => {
+      if (retryAt > now()) return result.status === 'unavailable' ? rateLimited() : result;
+      if (result.status !== 'unavailable') limitCount = 0;
+      return result;
+    });
+    inFlight.set(key, lookup);
+    try {
+      return await lookup;
+    } finally {
+      inFlight.delete(key);
+    }
+  };
+}
+
+export const checkProject = createProjectChecker();
+
+async function lookupProject(owner, repo, number, request) {
   const base = 'https://api.github.com/repos/' + owner + '/' + repo;
   const options = {
     headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Dice-Code-Academy' },

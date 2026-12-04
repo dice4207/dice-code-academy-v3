@@ -33,6 +33,7 @@ export default function ProjectAutograde({ submission, api, automatically = fals
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [retryAt, setRetryAt] = useState(0);
   const started = useRef(false);
   const retries = useRef(0);
   const inFlight = useRef(false);
@@ -46,12 +47,29 @@ export default function ProjectAutograde({ submission, api, automatically = fals
       setResult(grade);
       onResult?.(submission._id, grade);
     } catch (failure) {
-      setError(failure.message);
+      const seconds = Number(failure.data?.retryAfter);
+      if (failure.data?.code === 'github_rate_limited' && Number.isFinite(seconds) && seconds > 0) {
+        const retry = Date.now() + seconds * 1000;
+        setRetryAt(retry);
+        setError('GitHub has temporarily limited project checks. Try again at ' +
+          new Date(retry).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }) + '.');
+      } else {
+        setError(failure.message);
+      }
     } finally {
       inFlight.current = false;
       setBusy(false);
     }
   }, [api, onResult, submission._id]);
+
+  useEffect(() => {
+    if (!retryAt) return;
+    const timer = window.setTimeout(() => {
+      setRetryAt(0);
+      setError('');
+    }, Math.max(0, retryAt - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [retryAt]);
 
   useEffect(() => {
     if (!automatically || !eligible || started.current) return;
@@ -87,7 +105,7 @@ export default function ProjectAutograde({ submission, api, automatically = fals
     </ul>}
     {error && <p role="alert" className="error">{error}</p>}
     <div className="actions">
-      <button type="button" className="outline" disabled={busy} onClick={() => {
+      <button type="button" className="outline" disabled={busy || Boolean(retryAt)} onClick={() => {
         retries.current = 0;
         check();
       }}>
