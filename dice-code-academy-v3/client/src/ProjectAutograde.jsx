@@ -10,6 +10,8 @@ const messages = {
   incomplete: 'GitHub did not complete the grading run. Open the run for details.',
 };
 const retryDelays = [15_000, 30_000, 60_000, 120_000, 180_000];
+const formatRetryTime = retryAt => new Date(retryAt)
+  .toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
 
 const roadmapLabels = {
   inaccessible: 'Pull request unavailable',
@@ -28,7 +30,19 @@ export function RoadmapAutograde({ submission }) {
   </p>;
 }
 
-export default function ProjectAutograde({ submission, api, automatically = false, onResult }) {
+export function GitHubGradingPause({ retryAt }) {
+  const [expired, setExpired] = useState(() => retryAt <= Date.now());
+  useEffect(() => {
+    const timer = window.setTimeout(() => setExpired(true), Math.max(0, retryAt - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [retryAt]);
+  if (expired) return null;
+  return <p className="notice" role="status">
+    GitHub grading is paused until {formatRetryTime(retryAt)}.
+  </p>;
+}
+
+export default function ProjectAutograde({ submission, api, automatically = false, onResult, onRateLimit }) {
   const eligible = Boolean(githubPullRequest(submission.url));
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -51,8 +65,9 @@ export default function ProjectAutograde({ submission, api, automatically = fals
       if (failure.data?.code === 'github_rate_limited' && Number.isFinite(seconds) && seconds > 0) {
         const retry = Date.now() + seconds * 1000;
         setRetryAt(retry);
+        onRateLimit?.(retry);
         setError('GitHub has temporarily limited project checks. Try again at ' +
-          new Date(retry).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }) + '.');
+          formatRetryTime(retry) + '.');
       } else {
         setError(failure.message);
       }
@@ -60,7 +75,7 @@ export default function ProjectAutograde({ submission, api, automatically = fals
       inFlight.current = false;
       setBusy(false);
     }
-  }, [api, onResult, submission._id]);
+  }, [api, onResult, onRateLimit, submission._id]);
 
   useEffect(() => {
     if (!retryAt) return;

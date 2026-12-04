@@ -5,6 +5,11 @@ const jobLabel = value => typeof value === 'string' ? value.trim().slice(0, 160)
 const finishedStatuses = ['passed', 'failed', 'incomplete'];
 const cooldownKey = { _id: 'github-project-checks' };
 
+export async function readProjectCooldown(cooldown) {
+  const saved = await cooldown.findOne(cooldownKey, { projection: { retryAt: 1 } });
+  return saved?.retryAt ?? 0;
+}
+
 export function autogradeUpdate(result) {
   const history = { $ifNull: ['$autograde.attempts', {
     $cond: [{ $in: [{ $ifNull: ['$autograde.status', ''] }, finishedStatuses] }, ['$autograde'], []],
@@ -32,8 +37,7 @@ export function createProjectChecker({ request = fetch, now = Date.now, cooldown
 
   async function requestGitHub(url, options) {
     if (cooldown && retryAt <= now()) {
-      const saved = await cooldown.findOne(cooldownKey, { projection: { retryAt: 1 } });
-      retryAt = Math.max(retryAt, saved?.retryAt ?? 0);
+      retryAt = Math.max(retryAt, await readProjectCooldown(cooldown));
     }
     if (retryAt > now()) throw new Error('GitHub rate limit is active');
     const response = await request(url, options);

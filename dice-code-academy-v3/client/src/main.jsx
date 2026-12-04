@@ -12,7 +12,7 @@ import { CohortSchedulePage, TaskFlowLab, TaskFlowOverview, WeekOneLab } from '.
 import CohortEnrollment from './CohortEnrollment.jsx';
 import CohortLaunch from './CohortLaunch.jsx';
 import CourseMenu from './CourseMenu.jsx';
-import ProjectAutograde, { RoadmapAutograde } from './ProjectAutograde.jsx';
+import ProjectAutograde, { GitHubGradingPause, RoadmapAutograde } from './ProjectAutograde.jsx';
 import { CertificateMailingForm, CertificateMailingQueue, downloadCertificate } from './CertificateMailing.jsx';
 import './cohort-enrollment.css';
 function readCsrfToken(){return document.cookie.split('; ').find(cookie=>cookie.startsWith('academy_csrf='))?.slice('academy_csrf='.length)||''}
@@ -857,7 +857,7 @@ function InstructorStudentProgress({ rosterView, focusRoster }) {
 const defaultReviewFilters = { week: '', status: '', flagged: '', grade: '', q: '' };
 
 function ReviewQueue({ submissions, total, page, pageSize, filters, onPageChange, onFiltersChange,
-  onSaved, onAutograde, instructorId, loading, focusQueue }) {
+  onSaved, onAutograde, onRateLimit, githubRetryAt, instructorId, loading, focusQueue }) {
   const [student, setStudent] = useState(filters.q);
   const heading = useRef(null);
   const focused = useRef(false);
@@ -876,6 +876,7 @@ function ReviewQueue({ submissions, total, page, pageSize, filters, onPageChange
 
   return <section aria-labelledby="review-queue-heading">
     <h3 id="review-queue-heading" tabIndex={-1} ref={heading}>Student projects to review</h3>
+    {githubRetryAt && <GitHubGradingPause key={githubRetryAt} retryAt={githubRetryAt}/>}
     <div className="review-queue-filters">
       <form onSubmit={event => { event.preventDefault(); changeFilter('q', student.trim()); }}>
         <label>Find a student
@@ -940,7 +941,7 @@ function ReviewQueue({ submissions, total, page, pageSize, filters, onPageChange
     </div>}
     {submissions.map(submission =>
       <SubmissionReview key={submission._id} submission={submission} onSaved={onSaved}
-        onAutograde={onAutograde} instructorId={instructorId} queueLink/>
+        onAutograde={onAutograde} onRateLimit={onRateLimit} instructorId={instructorId} queueLink/>
     )}
   </section>;
 }
@@ -1062,7 +1063,7 @@ function writeFeedbackDraft(instructorId, submissionId, text, expected) {
   }
 }
 
-function SubmissionReview({ submission, onSaved, onSaveAndOpenNext, onAutograde, instructorId, queueLink = false }) {
+function SubmissionReview({ submission, onSaved, onSaveAndOpenNext, onAutograde, onRateLimit, instructorId, queueLink = false }) {
   const [draft, setDraft] = useState(() => {
     const saved = readFeedbackDrafts(instructorId)[submission._id];
     if (typeof saved === 'string') return { text: saved, version: 0 };
@@ -1171,7 +1172,7 @@ function SubmissionReview({ submission, onSaved, onSaveAndOpenNext, onAutograde,
       {projectUrl
         ? <p><a href={projectUrl.href} target="_blank" rel="noopener noreferrer">Open student project on {projectUrl.hostname}</a> <span className="mini">External site; review before opening.</span></p>
         : <p className="error">This saved project link is invalid or unsafe. Ask the student to submit a valid HTTPS link.</p>}
-      <ProjectAutograde submission={submission} api={api} onResult={onAutograde}/>
+      <ProjectAutograde submission={submission} api={api} onResult={onAutograde} onRateLimit={onRateLimit}/>
       {submission.notes && (flaggedForFollowUp
         ? <details><summary>Review student notes</summary><p>{submission.notes}</p></details>
         : <p>{submission.notes}</p>)}
@@ -1384,7 +1385,10 @@ function Instructor({ rosterView, focusRoster, reviewQueueView, focusQueue, inst
       if (request.current !== current) return;
       const lastPage = Math.max(1, Math.ceil(submissions.total / submissions.pageSize));
       if (page > lastPage) return await load(lastPage, filters);
-      setStats(summary);
+      setStats(current => ({
+        ...summary,
+        githubRetryAt: Math.max(summary.githubRetryAt ?? 0, current?.githubRetryAt ?? 0) || null,
+      }));
       setQueue({ ...submissions, filters });
       reviewQueueView.current = { instructorId, page, filters, submissionIds: submissions.submissions.map(item => item._id) };
     } catch (error) {
@@ -1418,6 +1422,10 @@ function Instructor({ rosterView, focusRoster, reviewQueueView, focusQueue, inst
     }
   }
 
+  function saveReportedCooldown(retryAt) {
+    setStats(current => ({ ...current, githubRetryAt: Math.max(current?.githubRetryAt ?? 0, retryAt) }));
+  }
+
   async function createCohort(event) {
     event.preventDefault();
     try {
@@ -1435,7 +1443,7 @@ function Instructor({ rosterView, focusRoster, reviewQueueView, focusQueue, inst
     }
   }
 
-  return <section className="section"><div className="eyebrow">INSTRUCTOR PORTAL</div><h2>Instructor dashboard</h2><div className="actions"><a className="button outline" href="#cohort-launch">Cohort 1 launch checklist and applications</a><a className="button outline" href="#cohort-follow-ups">Due follow-ups{stats?.dueFollowUps !== undefined && ` (${stats.dueFollowUps})`}</a></div><div className="stats">{[['Students',stats?.students],['Mentored students',stats?.mentored],['Pending reviews',stats?.submissions],['Cohorts',stats?.cohorts]].map(([k,v])=><div className="stat" key={k}><strong>{v??'—'}</strong><span>{k}</span></div>)}</div><div className="split"><LessonEditor/><div className="panel"><h3>Schedule a live cohort</h3><p>Wednesday workshop (90 minutes) and Friday office hours (60 minutes) · 10 seats</p><form onSubmit={createCohort}><label>Cohort name<input required value={cohortName} onChange={e=>setCohortName(e.target.value)} placeholder="January MERN Cohort"/></label><label>Start date<input type="date" required value={startDate} onChange={e=>setStartDate(e.target.value)}/></label><label>Meeting link (optional)<input type="url" value={meetingUrl} onChange={e=>setMeetingUrl(e.target.value)} placeholder="https://zoom.us/j/..."/></label><button>Create cohort</button></form><p className="mini">Set specific meeting times and invite students separately. Meetings are hosted by your chosen video provider.</p></div></div><p><a href="#cohort-schedule">Weekly cohort schedule</a> · <a href="#lesson/week-1-lab">Week 1 lab and rubric</a></p><CertificateMailingQueue api={api}/><InstructorStudentProgress rosterView={rosterView} focusRoster={focusRoster}/><ReviewQueue {...queue} loading={loading} focusQueue={focusQueue} onPageChange={changeQueue} onFiltersChange={filters => changeQueue(1, filters)} onSaved={load} onAutograde={saveQueueAutograde} instructorId={instructorId}/>{message&&<p className="notice" role="status">{message}</p>}</section>}
+  return <section className="section"><div className="eyebrow">INSTRUCTOR PORTAL</div><h2>Instructor dashboard</h2><div className="actions"><a className="button outline" href="#cohort-launch">Cohort 1 launch checklist and applications</a><a className="button outline" href="#cohort-follow-ups">Due follow-ups{stats?.dueFollowUps !== undefined && ` (${stats.dueFollowUps})`}</a></div><div className="stats">{[['Students',stats?.students],['Mentored students',stats?.mentored],['Pending reviews',stats?.submissions],['Cohorts',stats?.cohorts]].map(([k,v])=><div className="stat" key={k}><strong>{v??'—'}</strong><span>{k}</span></div>)}</div><div className="split"><LessonEditor/><div className="panel"><h3>Schedule a live cohort</h3><p>Wednesday workshop (90 minutes) and Friday office hours (60 minutes) · 10 seats</p><form onSubmit={createCohort}><label>Cohort name<input required value={cohortName} onChange={e=>setCohortName(e.target.value)} placeholder="January MERN Cohort"/></label><label>Start date<input type="date" required value={startDate} onChange={e=>setStartDate(e.target.value)}/></label><label>Meeting link (optional)<input type="url" value={meetingUrl} onChange={e=>setMeetingUrl(e.target.value)} placeholder="https://zoom.us/j/..."/></label><button>Create cohort</button></form><p className="mini">Set specific meeting times and invite students separately. Meetings are hosted by your chosen video provider.</p></div></div><p><a href="#cohort-schedule">Weekly cohort schedule</a> · <a href="#lesson/week-1-lab">Week 1 lab and rubric</a></p><CertificateMailingQueue api={api}/><InstructorStudentProgress rosterView={rosterView} focusRoster={focusRoster}/><ReviewQueue {...queue} loading={loading} focusQueue={focusQueue} onPageChange={changeQueue} onFiltersChange={filters => changeQueue(1, filters)} onSaved={load} onAutograde={saveQueueAutograde} githubRetryAt={stats?.githubRetryAt} onRateLimit={saveReportedCooldown} instructorId={instructorId}/>{message&&<p className="notice" role="status">{message}</p>}</section>}
 function AcademyHeader({ user }) {
   const headerRef = React.useRef(null);
 

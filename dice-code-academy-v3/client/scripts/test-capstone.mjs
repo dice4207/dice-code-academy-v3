@@ -1164,6 +1164,16 @@ try {
   const cooldownRecord = await projects.findOne({ _id: new mongoose.Types.ObjectId(cooldownId) });
   assert.equal(cooldownRecord.autograde, undefined);
   console.log('The signed-in grading API honored the longest cooldown saved by separate checker instances.');
+  const instructorStats = await instructor.request.get(url + '/api/instructor/stats');
+  assert.equal((await instructorStats.json()).githubRetryAt, persistedCooldown.retryAt);
+  assert.equal((await student.request.get(url + '/api/instructor/stats')).status(), 403);
+  await instructor.clock.install();
+  await reviewQueue.getByRole('button', { name: 'Refresh review queue' }).click();
+  const gradingPause = reviewQueue.getByRole('status').filter({ hasText: 'GitHub grading is paused until' });
+  await gradingPause.waitFor();
+  await instructor.clock.fastForward(61_000);
+  await gradingPause.waitFor({ state: 'hidden' });
+  console.log('The instructor queue displayed the shared GitHub pause and cleared it at the deadline.');
   await recovery.close();
   console.log('Password recovery passed, including one-time links and session revocation.');
   console.log('Signed-in password change passed, including current-password checks and session rotation.');

@@ -8,13 +8,14 @@ import { curriculum } from '../../client/src/curriculum.js';
 import { liveSessions } from '../../client/src/cohortSchedule.js';
 import { taskFlowLabs } from '../../client/src/taskFlowLabs.js';
 import { createCheckoutSession } from './payments.js';
-import { autogradeUpdate, createProjectChecker } from './project-autograde.js';
+import { autogradeUpdate, createProjectChecker, readProjectCooldown } from './project-autograde.js';
 import { accountMailer, passwordResetLifetime, verificationLifetime } from './verification-email.js';
 if(!process.env.JWT_SECRET || process.env.JWT_SECRET.length<32) throw Error('Set a strong JWT_SECRET in server/.env');
 if(!process.env.MONGODB_URI) throw Error('Set MONGODB_URI in server/.env');
 await mongoose.connect(process.env.MONGODB_URI);const app=express();app.disable('x-powered-by');app.use(helmet());app.use(cookieParser());
 await CohortApplication.init();
-const checkProject = createProjectChecker({ cooldown: mongoose.connection.collection('academyratelimits') });
+const gradingCooldown = mongoose.connection.collection('academyratelimits');
+const checkProject = createProjectChecker({ cooldown: gradingCooldown });
 const stripe=process.env.STRIPE_SECRET_KEY?new Stripe(process.env.STRIPE_SECRET_KEY):null;
 const origin=process.env.PUBLIC_URL||'http://localhost:5173';
 const sendAccountEmail = accountMailer(origin);
@@ -724,14 +725,18 @@ app.post('/api/submissions/:id/autograde', privateResponse, auth, projectCheckLi
   res.json(current?.autograde ?? snapshot);
 }));
 app.get('/api/instructor/stats', auth, instructor, wrap(async (req, res) => {
-  const [students, mentored, submissions, cohorts, dueFollowUps] = await Promise.all([
+  const [students, mentored, submissions, cohorts, dueFollowUps, githubRetryAt] = await Promise.all([
     User.countDocuments({ role: 'student' }),
     User.countDocuments({ plan: 'mentored' }),
     Submission.countDocuments({ status: 'submitted' }),
     Cohort.countDocuments(),
     CohortApplication.countDocuments({ cohort: foundingCohort, followUpDueDate: dueFollowUpDates() }),
+    readProjectCooldown(gradingCooldown),
   ]);
-  res.set('Cache-Control', 'private, no-store').json({ students, mentored, submissions, cohorts, dueFollowUps });
+  res.set('Cache-Control', 'private, no-store').json({
+    students, mentored, submissions, cohorts, dueFollowUps,
+    githubRetryAt: githubRetryAt > Date.now() ? githubRetryAt : null,
+  });
 }));
 app.get('/api/instructor/student-progress', auth, instructor, wrap(async (req, res) => {
   const { page, q, plan, capstoneStatus } = parse(z.object({
