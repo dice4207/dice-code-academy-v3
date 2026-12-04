@@ -316,6 +316,32 @@ try {
   for (let week = 1; week <= 7; week++) {
     assert((await mutate(student, 'PUT', '/api/progress/' + week, { completed: true })).ok());
   }
+  await student.goto(url + '/#lesson/week-5-lab');
+  const stateLab = student.getByRole('region', { name: 'Follow React state', exact: true });
+  const renderedTasks = stateLab.getByRole('region', { name: 'Rendered tasks', exact: true });
+  const stateSnapshot = stateLab.getByRole('region', { name: 'React state', exact: true }).locator('pre');
+  const stateFilter = renderedTasks.getByRole('combobox', { name: 'Filter rendered tasks', exact: true });
+  await renderedTasks.getByRole('button', { name: 'Complete task', exact: true }).click();
+  await renderedTasks.getByText('Completed', { exact: true }).waitFor();
+  await stateFilter.selectOption('todo');
+  await renderedTasks.getByText('No tasks match this filter.', { exact: true }).waitFor();
+  assert.equal(JSON.parse(await stateSnapshot.textContent())[0].status, 'done');
+  const newReactTask = stateLab.getByLabel('New React practice task', { exact: true });
+  await newReactTask.fill('   ');
+  await stateLab.getByRole('button', { name: 'Add task', exact: true }).click();
+  await stateLab.getByRole('alert').filter({ hasText: 'Enter a task title.' }).waitFor();
+  await newReactTask.fill('Practice React state');
+  await stateLab.getByRole('button', { name: 'Add task', exact: true }).click();
+  await renderedTasks.getByText('Practice React state', { exact: true }).waitFor();
+  assert.equal(JSON.parse(await stateSnapshot.textContent()).length, 2);
+  await stateFilter.selectOption('done');
+  await renderedTasks.getByText('Build a React task card', { exact: true }).waitFor();
+  assert.equal(await renderedTasks.getByText('Practice React state', { exact: true }).count(), 0);
+  await stateLab.getByRole('button', { name: 'Reset state lab', exact: true }).click();
+  assert.equal(await stateFilter.inputValue(), 'all');
+  assert.deepEqual(JSON.parse(await stateSnapshot.textContent()), [{ id: 'demo', title: 'Build a React task card', status: 'todo' }]);
+  console.log('Week 5 React state lab passed task updates, filtering, and reset.');
+
   await student.goto(url + '/#lesson/week-6-lab');
   const playground = student.getByRole('region', { name: 'TaskFlow API playground', exact: true });
   const sendApiRequest = playground.getByRole('button', { name: 'Send request', exact: true });
