@@ -3,6 +3,7 @@ import { cohortSchedule } from './cohortSchedule.js';
 import { taskFlowLabs } from './taskFlowLabs.js';
 import TaskSaveLab from './TaskSaveLab.jsx';
 import TaskApiPlayground from './TaskApiPlayground.jsx';
+import TaskPersistenceLab from './TaskPersistenceLab.jsx';
 
 const starter = '/mern-bootcamp-week-01';
 const template = 'https://github.com/dice4207/mern-bootcamp-week-01';
@@ -270,6 +271,7 @@ export function TaskFlowLab({ week, instructor, api, studentId }) {
         : <ol className="lab-exercises">{lab.checks.map(check => <li key={check}>{check}</li>)}</ol>}
       <p>Run <code>npm test</code>, then open a pull request into <code>main</code>. Complete the submission template and check the Autograde Submission result. Include your deployed URL when the lab calls for one.</p>
       {week === 6 && <TaskApiPlayground/>}
+      {week === 7 && <TaskPersistenceLab/>}
       {week === 8 && <TaskSaveLab/>}
       {week === 8 && <section aria-labelledby="capstone-resources">
         <h2 id="capstone-resources">Capstone resources</h2>
