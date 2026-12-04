@@ -211,8 +211,8 @@ function AcademyGuide() {
     <h3 id="academy-guide-title">Academy Guide</h3>
     <p>Ask this AI guide for help with your first HTML page or how the boot camp works. Your browser may ask to use your microphone when you start a conversation.</p>
     <div className="actions">
-      <button type="button" className="outline" aria-expanded={open} aria-controls="academy-guide-player" onClick={() => setOpen(value => !value)}>
-        {open ? 'Close Academy Guide' : 'Talk to the Academy Guide'}
+      <button type="button" className={open ? 'outline' : 'academy-guide-cta'} aria-expanded={open} aria-controls="academy-guide-player" onClick={() => setOpen(value => !value)}>
+        {open ? 'Close Academy Guide' : 'Talk to the AI Assistant'}
       </button>
     </div>
     <div id="academy-guide-player" hidden={!open}>

@@ -19,6 +19,11 @@ try {
     assert.equal(await page.locator(':focus').textContent(), 'Skip to main content');
     await page.keyboard.press('Enter');
     assert.equal(await page.locator(':focus').getAttribute('id'), 'top');
+    const guideShortcut = page.getByRole('link', { name: 'Talk to the AI Assistant', exact: true });
+    const shortcutBounds = await guideShortcut.boundingBox();
+    assert(shortcutBounds && shortcutBounds.y >= 0 && shortcutBounds.y + shortcutBounds.height <= 844);
+    await guideShortcut.click();
+    await page.waitForFunction(() => document.activeElement?.id === 'academy-guide');
     const starterPath = page.locator('#starter-path');
     const openCourse = page.getByRole('link', { name: 'Open the free course', exact: true });
     await openCourse.click();
@@ -38,7 +43,7 @@ try {
     });
     assert.equal(await guide.locator('iframe').count(), 0);
     assert.equal(guideRequests, 0);
-    await guide.getByRole('button', { name: 'Talk to the Academy Guide' }).click();
+    await guide.getByRole('button', { name: 'Talk to the AI Assistant' }).click();
     const player = guide.locator('iframe');
     await player.contentFrame().getByRole('heading', { name: 'Guide test player' }).waitFor();
     assert.equal(guideRequests, 1);

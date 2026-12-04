@@ -52,6 +52,7 @@ export default function CourseMenu() {
     <section className="section" aria-labelledby="course-menu-title">
       <h1 id="course-menu-title">Learn full-stack web development</h1>
       <p>Start with a web page, then build toward a full-stack MERN app in eight weeks.</p>
+      <a className="button academy-guide-cta" href="#academy-guide">Talk to the AI Assistant</a>
     </section>
     <section className="section course-start-guide" aria-labelledby="course-start-title">
       <h2 id="course-start-title">How to use this course</h2>

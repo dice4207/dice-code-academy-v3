@@ -325,6 +325,23 @@ section[id] {
   border-radius: 8px;
   background: #0b101b;
 }
+.academy-guide-cta {
+  background: #61e6d2;
+  color: #0b2625;
+  min-height: 48px;
+  padding: 14px 22px;
+  box-shadow: 0 3px 0 #2a8e82;
+}
+
+.academy-guide-cta:hover {
+  background: #a1f4e8;
+}
+
+.academy-guide-cta:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 4px;
+}
+
 .academy-guide-frame {
   display: block;
   width: 100%;
