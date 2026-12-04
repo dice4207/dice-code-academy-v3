@@ -202,7 +202,7 @@ function HtmlChallenge() {
   </div>;
 }
 
-const guideUrl = 'https://embed.liveavatar.com/v1/63b4f780-f2eb-4892-8e13-eb46723db6aa?orientation=horizontal';
+const guideUrl = 'https://embed.liveavatar.com/v1/8f63e135-69d0-4ee0-8b44-a6efe803e18d?orientation=horizontal';
 
 function AcademyGuide() {
   const [open, setOpen] = useState(false);
