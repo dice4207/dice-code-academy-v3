@@ -207,7 +207,7 @@ const guideUrl = 'https://embed.liveavatar.com/v1/8f63e135-69d0-4ee0-8b44-a6efe8
 function AcademyGuide() {
   const [open, setOpen] = useState(false);
 
-  return <section className="panel" aria-labelledby="academy-guide-title">
+  return <section id="academy-guide" className="panel course-anchor" tabIndex={-1} aria-labelledby="academy-guide-title">
     <h3 id="academy-guide-title">Academy Guide</h3>
     <p>Ask this AI guide for help with your first HTML page or how the boot camp works. Your browser may ask to use your microphone when you start a conversation.</p>
     <div className="actions">

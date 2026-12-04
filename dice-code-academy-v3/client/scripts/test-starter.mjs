@@ -23,6 +23,8 @@ try {
     const openCourse = page.getByRole('link', { name: 'Open the free course', exact: true });
     await openCourse.click();
     await page.waitForFunction(() => document.activeElement?.id === 'starter-path');
+    await starterPath.getByRole('link', { name: 'Find the AI Academy Guide' }).click();
+    await page.waitForFunction(() => document.activeElement?.id === 'academy-guide');
     await starterPath.getByRole('link', { name: 'Start with HTML', exact: true }).click();
     const header = await page.locator('header').boundingBox();
     const html = page.locator('#free');
