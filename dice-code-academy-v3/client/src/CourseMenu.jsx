@@ -1,4 +1,10 @@
 import React, { useState } from 'react';
+import AsyncQuoteLab from './AsyncQuoteLab.jsx';
+import ReactStateLab from './ReactStateLab.jsx';
+import TaskApiPlayground from './TaskApiPlayground.jsx';
+import TaskPersistenceLab from './TaskPersistenceLab.jsx';
+import TaskSaveLab from './TaskSaveLab.jsx';
+import { isStarterLessonComplete, setStarterLessonComplete } from './starterProgress.js';
 
 function IntroVideo({ id, title, filename, height }) {
   const mediaUrl = import.meta.env.BASE_URL + filename;
@@ -28,6 +34,14 @@ const weeks = [
   ['Node.js & Express', 'Make a REST API with routes to create, read, update, and delete tasks.'],
   ['Databases', 'Design a MongoDB schema and connect your Express server to stored records.'],
   ['Deployment, Testing & Capstone', 'Connect the full stack, add login, test the app, and deploy a portfolio project.'],
+];
+
+const practiceLabs = [
+  { id: 'free-api-practice', title: 'API request simulator', Lab: AsyncQuoteLab },
+  { id: 'free-react-practice', title: 'React state exercise', Lab: ReactStateLab },
+  { id: 'free-task-api-practice', title: 'TaskFlow API playground', Lab: TaskApiPlayground },
+  { id: 'free-database-practice', title: 'database persistence exercise', Lab: TaskPersistenceLab },
+  { id: 'free-capstone-practice', title: 'capstone debugging exercise', Lab: TaskSaveLab },
 ];
 
 const setupSteps = [
@@ -67,6 +81,17 @@ function SetupChecklist() {
 }
 
 export default function CourseMenu() {
+  const [completedPractice, setCompletedPractice] = useState(() =>
+    practiceLabs.filter(({ id }) => isStarterLessonComplete(id)).map(({ id }) => id)
+  );
+  const nextPracticeIndex = practiceLabs.findIndex(({ id }) => !completedPractice.includes(id));
+  const nextPractice = practiceLabs[nextPracticeIndex];
+
+  function updatePracticeCompletion(id, complete) {
+    setStarterLessonComplete(id, complete);
+    setCompletedPractice(practiceLabs.filter(lab => isStarterLessonComplete(lab.id)).map(lab => lab.id));
+  }
+
   return <div className="wrap course-menu">
     <section className="section course-welcome" aria-labelledby="course-menu-title">
       <div>
@@ -139,7 +164,11 @@ export default function CourseMenu() {
     </section>
     <section className="section" id="curriculum" aria-labelledby="course-roadmap-title">
       <h2 id="course-roadmap-title">8-week roadmap</h2>
-      <p>Try the free exercises in Weeks 1–4. The weekly project labs are for enrolled students.</p>
+      <p>Every week has a free exercise. The weekly project labs are for enrolled students.</p>
+      <p className="mini" role="status">{completedPractice.length} of {practiceLabs.length} Week 4–8 exercises marked complete.</p>
+      {nextPractice && <a className="button outline" href={'#' + nextPractice.id}>
+        {completedPractice.length ? 'Resume' : 'Start'} practice at Week {nextPracticeIndex + 4}
+      </a>}
       <ol className="course-menu-weeks">
         {weeks.map(([title, description], index) => <li key={title}>
           <strong><span>Week {index + 1} &middot; </span>{title}</strong>
@@ -149,9 +178,29 @@ export default function CourseMenu() {
           {index === 1 && <p><a href="#free">Build your first HTML page</a> or <a href="#free-css">try the free CSS exercise</a>.</p>}
           {index === 2 && <p><a href="#free-js">Try the free JavaScript counter</a>.</p>}
           {index === 3 && <p><a href="#tracker-save-practice">Practice saving your counter between visits</a>.</p>}
+          {index >= 3 && <p>
+            <a href={'#' + practiceLabs[index - 3].id}>Try the free {practiceLabs[index - 3].title}</a>
+            {completedPractice.includes(practiceLabs[index - 3].id) && <span> · Complete</span>}
+          </p>}
           <a href={"#lesson/week-" + (index + 1) + "-lab"}>Open Week {index + 1} lab (enrolled students)</a>
         </li>)}
       </ol>
     </section>
+    {practiceLabs.map(({ id, Lab }, index) => {
+      const nextLab = practiceLabs[index + 1];
+      const complete = completedPractice.includes(id);
+      return <div key={id} id={id} className="section course-anchor">
+        <Lab/>
+        <div className="actions">
+          <button type="button" className="outline" onClick={() => updatePracticeCompletion(id, !complete)}>
+            {complete ? 'Mark practice incomplete' : 'Mark practice complete'}
+          </button>
+          {nextLab
+            ? <a className="button" href={'#' + nextLab.id}>Continue to Week {index + 5}</a>
+            : <a className="button" href="#pricing">Compare enrollment options</a>}
+          <a className="button outline" href="#curriculum">Back to the roadmap</a>
+        </div>
+      </div>;
+    })}
   </div>;
 }

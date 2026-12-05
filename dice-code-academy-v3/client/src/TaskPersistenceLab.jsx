@@ -56,7 +56,7 @@ export default function TaskPersistenceLab() {
 
   return <section aria-labelledby="task-persistence-lab">
     <h2 id="task-persistence-lab">Which tasks survive a restart?</h2>
-    <p>Save a task to both simulated APIs, predict what will survive, then restart them. The practice data is cleared when you leave the lesson.</p>
+    <p>Save a task to both simulated APIs, predict what will survive, then restart them. Refreshing the page clears the practice data.</p>
     <form onSubmit={save}>
       <label>Practice task title
         <input required maxLength={120} value={title} onChange={event => setTitle(event.target.value)}/>

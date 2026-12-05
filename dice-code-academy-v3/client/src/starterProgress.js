@@ -4,11 +4,11 @@ export function notifyStarterProgress() {
   window.dispatchEvent(new Event(starterProgressEvent));
 }
 
-const completedLessons = new Set();
+const lessonCompletion = new Map();
 const lessonKey = id => 'dice-code-academy:completed:' + id;
 
 export function isStarterLessonComplete(id) {
-  if (completedLessons.has(id)) return true;
+  if (lessonCompletion.has(id)) return lessonCompletion.get(id);
   try {
     return localStorage.getItem(lessonKey(id)) === 'true';
   } catch {
@@ -17,12 +17,17 @@ export function isStarterLessonComplete(id) {
 }
 
 export function completeStarterLesson(id) {
-  if (isStarterLessonComplete(id)) return;
-  completedLessons.add(id);
+  setStarterLessonComplete(id, true);
+}
+
+export function setStarterLessonComplete(id, complete) {
+  if (isStarterLessonComplete(id) === complete) return;
+  lessonCompletion.set(id, complete);
   try {
-    localStorage.setItem(lessonKey(id), 'true');
+    if (complete) localStorage.setItem(lessonKey(id), 'true');
+    else localStorage.removeItem(lessonKey(id));
   } catch {
-    // Keep completion available for the current visit.
+    // Keep the change available for the current visit.
   }
   notifyStarterProgress();
 }
