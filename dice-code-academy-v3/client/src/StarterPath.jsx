@@ -84,8 +84,15 @@ export default function StarterPath() {
       <progress id="starter-course-progress" value={completedCount} max={steps.length}/>
     </div>
     <p className="mini">Finish the three lesson challenges, earn a perfect review score, and complete the project checklist.</p>
-    <p><a href="#academy-guide">Find the AI Academy Guide</a></p>
-    {finished && <p role="status">You finished the free course! <a href="#curriculum">Explore the eight-week course</a>.</p>}
+    <p><a href="#start-here">Watch the Week 1 intro and set up your tools</a> · <a href="#academy-guide">Find the AI Academy Guide</a></p>
+    {finished && <div className="panel">
+      <h3 role="status">You finished the free course!</h3>
+      <p>In the eight-week course, you’ll build TaskFlow and add React, an Express API, and a MongoDB database.</p>
+      <div className="actions">
+        <a className="button" href="#curriculum">Explore the eight-week course</a>
+        <a className="button outline" href="#pricing">Compare enrollment options</a>
+      </div>
+    </div>}
     {nextStep && <div className="actions">
       <a className="button" href={'#' + nextStep.id}>
         {completedCount === 0 && !lastStep ? 'Start with HTML' : `Next: ${nextStep.title}`}

@@ -125,16 +125,17 @@ export default function StarterProject() {
           <h4>CSS</h4>
           <p>In the existing <code>.tracker</code> rule, set <code>background-color</code> to <code>#fff3d6</code> and <code>padding</code> to <code>2rem</code>.</p>
           <h4>JavaScript</h4>
-          <p>Add this code in the existing script, after the Log a session listener. It resets both the stored count and the displayed count.</p>
+          <p>Add this code in the existing script, after the Log a session listener. It resets the count in memory and updates the number on screen.</p>
           <pre className="css-code"><code>{resetScriptExample}</code></pre>
         </details>
         <details className="lesson-content">
-          <summary>Bonus: Save the count between visits</summary>
+          <summary id="tracker-save-practice" className="course-anchor">Bonus: Save the count between visits</summary>
+          <p>This exercise uses <code>localStorage</code> to save data in the browser. Week 4 also covers fetching data from an API.</p>
           <p>Once your Reset button works, replace the code inside the existing script tag with this version. It uses <code>localStorage</code> to save the count and reads it when the page opens.</p>
           <pre className="css-code"><code>{savedCounterExample}</code></pre>
           <p>Log two sessions and refresh. The count should still be two. Reset and refresh again to check that it stays at zero. For a downloaded file, saving depends on whether the browser allows storage for local files.</p>
         </details>
-        {finished && <a className="button" href="#curriculum">Explore the eight-week course</a>}
+        {finished && <a className="button" href="#starter-path">See your course progress</a>}
       </div>
     </div>
   </section>;

@@ -1,5 +1,24 @@
 import React, { useState } from 'react';
 
+function IntroVideo({ id, title, filename, height }) {
+  const mediaUrl = import.meta.env.BASE_URL + filename;
+  return <figure className="academy-intro">
+    <figcaption id={id}>{title}</figcaption>
+    <video
+      aria-labelledby={id}
+      src={mediaUrl + '.mp4'}
+      poster={mediaUrl + '.webp'}
+      width="640"
+      height={height}
+      controls
+      playsInline
+      preload="none"
+    >
+      <a href={mediaUrl + '.mp4'}>Open the introduction video</a>
+    </video>
+  </figure>;
+}
+
 const weeks = [
   ['Dev Setup & Git', 'Open a project in VS Code, practice terminal commands, and push your first commit to GitHub.'],
   ['HTML5 & CSS3', 'Write semantic HTML and build a responsive dashboard with Flexbox and Grid.'],
@@ -49,10 +68,16 @@ function SetupChecklist() {
 
 export default function CourseMenu() {
   return <div className="wrap course-menu">
-    <section className="section" aria-labelledby="course-menu-title">
-      <h1 id="course-menu-title">Learn full-stack web development</h1>
-      <p>Start with a web page, then build toward a full-stack MERN app in eight weeks.</p>
-      <a className="button academy-guide-cta" href="#academy-guide">Talk to the AI Assistant</a>
+    <section className="section course-welcome" aria-labelledby="course-menu-title">
+      <div>
+        <h1 id="course-menu-title">Learn full-stack web development</h1>
+        <p>Start with a web page, then build toward a full-stack MERN app in eight weeks.</p>
+        <div className="actions">
+          <a className="button" href="#starter-path">Start the free course</a>
+          <a className="button outline" href="#academy-guide">Talk to the AI Assistant</a>
+        </div>
+      </div>
+      <IntroVideo id="academy-intro-title" title="Welcome to Dice Jones Academy" filename="dice-jones-academy-intro" height={852}/>
     </section>
     <section className="section course-start-guide" aria-labelledby="course-start-title">
       <h2 id="course-start-title">How to use this course</h2>
@@ -76,6 +101,7 @@ export default function CourseMenu() {
     </section>
     <section className="section" id="start-here" aria-labelledby="first-lessons-title">
       <h2 id="first-lessons-title">Start with these beginner lessons</h2>
+      <IntroVideo id="week-one-intro-title" title="Week 1 introduction" filename="dice-jones-academy-week-1" height={858}/>
       <SetupChecklist/>
       <ol className="first-lessons">
         <li><details>
@@ -113,12 +139,16 @@ export default function CourseMenu() {
     </section>
     <section className="section" id="curriculum" aria-labelledby="course-roadmap-title">
       <h2 id="course-roadmap-title">8-week roadmap</h2>
-      <p>Start with the free Week 1 setup lessons. Weekly course lessons and project labs are available to enrolled students.</p>
+      <p>Try the free exercises in Weeks 1–4. The weekly project labs are for enrolled students.</p>
       <ol className="course-menu-weeks">
         {weeks.map(([title, description], index) => <li key={title}>
           <strong><span>Week {index + 1} &middot; </span>{title}</strong>
           <p>{description}</p>
           {index === 0 && <p><a href="#start-here">Start with the free setup lessons</a></p>}
+          {index === 1 && <IntroVideo id="week-two-intro-title" title="Week 2 introduction" filename="dice-jones-academy-week-2" height={858}/>}
+          {index === 1 && <p><a href="#free">Build your first HTML page</a> or <a href="#free-css">try the free CSS exercise</a>.</p>}
+          {index === 2 && <p><a href="#free-js">Try the free JavaScript counter</a>.</p>}
+          {index === 3 && <p><a href="#tracker-save-practice">Practice saving your counter between visits</a>.</p>}
           <a href={"#lesson/week-" + (index + 1) + "-lab"}>Open Week {index + 1} lab (enrolled students)</a>
         </li>)}
       </ol>
