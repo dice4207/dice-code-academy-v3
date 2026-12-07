@@ -54,6 +54,11 @@ async function get(path, timeout = 20_000) {
   return fetch(origin + path, { cache: 'no-cache', redirect: 'error', signal: AbortSignal.timeout(timeout) });
 }
 
+function normalizeLineEndings(text) {
+  // Git checkouts on Windows and Linux can use different line endings for public text files.
+  return text.replaceAll('\r\n', '\n');
+}
+
 async function waitForHealth() {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     try {
@@ -109,8 +114,9 @@ try {
     page.getByRole('link', { name: 'Download README template', exact: true }).click(),
   ]);
   assert.equal(readme.suggestedFilename(), 'README.md');
-  const expectedReadme = await readFile(new URL('learning-tracker-readme.md', build));
-  assert((await readFile(await readme.path())).equals(expectedReadme), 'Portfolio README differs from the build.');
+  const expectedReadme = await readFile(new URL('learning-tracker-readme.md', build), 'utf8');
+  const downloadedReadme = await readFile(await readme.path(), 'utf8');
+  assert.equal(normalizeLineEndings(downloadedReadme), normalizeLineEndings(expectedReadme), 'Portfolio README differs from the build.');
   console.log('Portfolio shortcut and README download passed.');
 
   await page.goto(origin + '/#free-api-practice', { waitUntil: 'domcontentloaded', timeout: 25_000 });
@@ -121,8 +127,8 @@ try {
     apiPractice.getByRole('button', { name: 'Fetch quote JSON', exact: true }).click(),
   ]);
   assert.equal(quote.status(), 200, 'Week 4 JSON response status');
-  const expectedQuote = await readFile(new URL('practice-quote.json', build));
-  assert((await quote.body()).equals(expectedQuote), 'Week 4 JSON response differs from the build.');
+  const expectedQuote = await readFile(new URL('practice-quote.json', build), 'utf8');
+  assert.equal(normalizeLineEndings(await quote.text()), normalizeLineEndings(expectedQuote), 'Week 4 JSON response differs from the build.');
   await apiPractice.getByText('HTTP 200. Quote received.', { exact: true }).waitFor();
   console.log('Week 4 live JSON request passed.');
 
