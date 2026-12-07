@@ -1562,10 +1562,15 @@ function LessonPage({ lessonId, user, checkingAccount, onLogin }) {
 }
 
 function App(){const rosterView=useRef(null);const reviewQueueView=useRef(null);const [verifiedEmail,setVerifiedEmail]=useState("");const [hash,setHash]=useState(window.location.hash);useEffect(()=>{const update=()=>setHash(window.location.hash);window.addEventListener('hashchange',update);return()=>window.removeEventListener('hashchange',update)},[]);useEffect(() => {
-  if (hash === '#account' || hash === '#pricing' || hash === '#top' || hash === '#starter-path' || hash === '#academy-guide') {
-    const destination = document.getElementById(hash.slice(1));
+  const destination = document.getElementById(hash.slice(1));
+  const isPortfolio = hash === '#tracker-portfolio';
+  const focusDestination = isPortfolio || hash === '#starter-path' || hash === '#academy-guide' || destination?.hasAttribute('data-practice-anchor');
+  if (isPortfolio && destination?.parentElement instanceof HTMLDetailsElement) {
+    destination.parentElement.open = true;
+  }
+  if (focusDestination || hash === '#account' || hash === '#pricing' || hash === '#top') {
     destination?.scrollIntoView();
-    if (hash === '#starter-path' || hash === '#academy-guide') destination?.focus({ preventScroll: true });
+    if (focusDestination) destination?.focus({ preventScroll: true });
   }
 }, [hash]);
 const [user,setUser]=useState(null),[loading,setLoading]=useState(true),[notice,setNotice]=useState('');useEffect(()=>{api('/auth/me').then(r=>setUser(r.user)).catch(()=>{}).finally(()=>setLoading(false))},[]);async function checkout(plan){if(!user){document.getElementById('account')?.scrollIntoView({behavior:'smooth'});setNotice('Create an account or sign in before enrolling.');return}try{const r=await api('/payments/checkout',{method:'POST',body:JSON.stringify({plan})});if(r.url&&new URL(r.url).protocol==='https:')window.location.assign(r.url)}catch(e){setNotice(e.message)}}async function logout(){await api('/auth/logout',{method:'POST'});rosterView.current=null;reviewQueueView.current=null;try{sessionStorage.removeItem(projectDraftKey(user.id));sessionStorage.removeItem(feedbackDraftKey(user.id))}catch{}setUser(null)}const lessonRoute = /^#lesson\/([a-z0-9-]+)$/.exec(hash);

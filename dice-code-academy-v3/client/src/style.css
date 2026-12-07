@@ -224,6 +224,8 @@ section[id] {
   transform: none;
 }
 .course-anchor, #project-url { scroll-margin-top: 7rem; }
+.taskflow-preview { margin: 1rem 0; }
+.taskflow-preview img { display: block; max-width: 100%; height: auto; }
 .course-resume { margin-block: 1.5rem; }
 .account-security { margin-top: 1rem; }
 .account-security summary { cursor: pointer; }

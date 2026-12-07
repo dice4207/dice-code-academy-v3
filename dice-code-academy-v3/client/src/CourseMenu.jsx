@@ -86,6 +86,9 @@ export default function CourseMenu() {
   );
   const nextPracticeIndex = practiceLabs.findIndex(({ id }) => !completedPractice.includes(id));
   const nextPractice = practiceLabs[nextPracticeIndex];
+  const hasPracticeProgress = completedPractice.length > 0;
+  const courseLink = hasPracticeProgress ? '#practice-progress' : '#starter-path';
+  const courseLinkLabel = hasPracticeProgress ? 'View free practice progress' : 'Start the free course';
 
   function updatePracticeCompletion(id, complete) {
     setStarterLessonComplete(id, complete);
@@ -98,7 +101,10 @@ export default function CourseMenu() {
         <h1 id="course-menu-title">Learn full-stack web development</h1>
         <p>Start with a web page, then build toward a full-stack MERN app in eight weeks.</p>
         <div className="actions">
-          <a className="button" href="#starter-path">Start the free course</a>
+          <a className="button" href={courseLink}>{courseLinkLabel}</a>
+          {nextPractice && hasPracticeProgress && <a className="button outline" href={'#' + nextPractice.id}>
+            Resume at Week {nextPracticeIndex + 4}
+          </a>}
           <a className="button outline" href="#academy-guide">Talk to the AI Assistant</a>
         </div>
       </div>
@@ -164,11 +170,35 @@ export default function CourseMenu() {
     </section>
     <section className="section" id="curriculum" aria-labelledby="course-roadmap-title">
       <h2 id="course-roadmap-title">8-week roadmap</h2>
-      <p>Every week has a free exercise. The weekly project labs are for enrolled students.</p>
-      <p className="mini" role="status">{completedPractice.length} of {practiceLabs.length} Week 4–8 exercises marked complete.</p>
-      {nextPractice && <a className="button outline" href={'#' + nextPractice.id}>
-        {completedPractice.length ? 'Resume' : 'Start'} practice at Week {nextPracticeIndex + 4}
-      </a>}
+      <p>Try a free exercise each week without an account. Enroll for the full lessons, guided TaskFlow project labs, and a dashboard to track submissions.</p>
+      <div id="practice-progress" className="course-anchor" tabIndex={-1} data-practice-anchor>
+        <p className="mini" role="status">{completedPractice.length} of {practiceLabs.length} Week 4–8 exercises marked complete.</p>
+        {nextPractice ? <a className="button outline" href={'#' + nextPractice.id}>
+          {completedPractice.length ? 'Resume' : 'Start'} practice at Week {nextPracticeIndex + 4}
+        </a> : <div className="panel">
+          <h3>You finished all five free practice exercises!</h3>
+          <p>Self-Paced gives you the full lessons and project labs to build TaskFlow with React, Express, and MongoDB. Mentorship adds live workshops, office hours, and instructor project feedback.</p>
+          <details className="lesson-content">
+            <summary>Preview the TaskFlow capstone</summary>
+            <figure className="taskflow-preview">
+              <img src={import.meta.env.BASE_URL + 'taskflow-capstone.png'} width="1120" height="650" loading="lazy" alt="TaskFlow dashboard showing four example tasks and an add-task form"/>
+              <figcaption>TaskFlow running locally with sample data.</figcaption>
+            </figure>
+            <ul>
+              <li>Use React state to add, edit, and complete tasks.</li>
+              <li>Connect the dashboard to an Express API and save tasks in MongoDB.</li>
+              <li>Add sign-in, test task saving, and deploy the app for your portfolio.</li>
+            </ul>
+          </details>
+          <a className="button" href="#pricing">Compare enrollment options</a>
+        </div>}
+        <ol aria-label="Free practice checklist" start={4}>
+          {practiceLabs.map(({ id, title }, index) => <li key={id}>
+            <a href={'#' + id}>Week {index + 4} · {title}</a>
+            {' · '}{completedPractice.includes(id) ? 'Complete' : 'Incomplete'}
+          </li>)}
+        </ol>
+      </div>
       <ol className="course-menu-weeks">
         {weeks.map(([title, description], index) => <li key={title}>
           <strong><span>Week {index + 1} &middot; </span>{title}</strong>
@@ -180,25 +210,26 @@ export default function CourseMenu() {
           {index === 3 && <p><a href="#tracker-save-practice">Practice saving your counter between visits</a>.</p>}
           {index >= 3 && <p>
             <a href={'#' + practiceLabs[index - 3].id}>Try the free {practiceLabs[index - 3].title}</a>
-            {completedPractice.includes(practiceLabs[index - 3].id) && <span> · Complete</span>}
           </p>}
           <a href={"#lesson/week-" + (index + 1) + "-lab"}>Open Week {index + 1} lab (enrolled students)</a>
         </li>)}
       </ol>
     </section>
     {practiceLabs.map(({ id, Lab }, index) => {
-      const nextLab = practiceLabs[index + 1];
       const complete = completedPractice.includes(id);
-      return <div key={id} id={id} className="section course-anchor">
+      const continuationIndex = complete ? nextPracticeIndex : index + 1;
+      const continuation = practiceLabs[continuationIndex];
+      return <div key={id} id={id} className="section course-anchor" tabIndex={-1} data-practice-anchor>
         <Lab/>
+        <p className="mini" role="status">{complete ? 'Practice marked complete.' : ''}</p>
         <div className="actions">
           <button type="button" className="outline" onClick={() => updatePracticeCompletion(id, !complete)}>
             {complete ? 'Mark practice incomplete' : 'Mark practice complete'}
           </button>
-          {nextLab
-            ? <a className="button" href={'#' + nextLab.id}>Continue to Week {index + 5}</a>
-            : <a className="button" href="#pricing">Compare enrollment options</a>}
-          <a className="button outline" href="#curriculum">Back to the roadmap</a>
+          {continuation
+            ? <a className="button" href={'#' + continuation.id}>Continue to Week {continuationIndex + 4}</a>
+            : <a className="button" href="#practice-progress">View practice progress</a>}
+          {continuation && <a className="button outline" href="#practice-progress">View practice progress</a>}
         </div>
       </div>;
     })}

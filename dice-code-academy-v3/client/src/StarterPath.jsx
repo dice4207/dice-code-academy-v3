@@ -87,9 +87,10 @@ export default function StarterPath() {
     <p><a href="#start-here">Watch the Week 1 intro and set up your tools</a> · <a href="#academy-guide">Find the AI Academy Guide</a></p>
     {finished && <div className="panel">
       <h3 role="status">You finished the free course!</h3>
-      <p>In the eight-week course, you’ll build TaskFlow and add React, an Express API, and a MongoDB database.</p>
+      <p>Keep practicing for free with API requests, React state, databases, and capstone debugging. In the full eight-week course, you’ll put those skills together by building TaskFlow.</p>
       <div className="actions">
-        <a className="button" href="#curriculum">Explore the eight-week course</a>
+        <a className="button outline" href="#tracker-portfolio">Publish your Learning Tracker</a>
+        <a className="button" href="#practice-progress">Continue with free practice</a>
         <a className="button outline" href="#pricing">Compare enrollment options</a>
       </div>
     </div>}
