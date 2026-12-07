@@ -101,6 +101,38 @@ try {
   await page.locator('#starter-path').getByRole('link', { name: 'Start with HTML', exact: true }).click();
   await page.getByRole('textbox', { name: 'Your HTML code', exact: true }).waitFor();
   console.log('Mobile free course opened successfully on ' + origin + '.');
+
+  await page.goto(origin + '/#tracker-portfolio', { waitUntil: 'domcontentloaded', timeout: 25_000 });
+  await page.waitForFunction(() => document.activeElement?.id === 'tracker-portfolio');
+  const [readme] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('link', { name: 'Download README template', exact: true }).click(),
+  ]);
+  assert.equal(readme.suggestedFilename(), 'README.md');
+  const expectedReadme = await readFile(new URL('learning-tracker-readme.md', build));
+  assert((await readFile(await readme.path())).equals(expectedReadme), 'Portfolio README differs from the build.');
+  console.log('Portfolio shortcut and README download passed.');
+
+  await page.goto(origin + '/#free-api-practice', { waitUntil: 'domcontentloaded', timeout: 25_000 });
+  const apiPractice = page.locator('#free-api-practice');
+  await apiPractice.getByText('Send a real request and read JSON', { exact: true }).click();
+  const [quote] = await Promise.all([
+    page.waitForResponse(origin + '/practice-quote.json'),
+    apiPractice.getByRole('button', { name: 'Fetch quote JSON', exact: true }).click(),
+  ]);
+  assert.equal(quote.status(), 200, 'Week 4 JSON response status');
+  const expectedQuote = await readFile(new URL('practice-quote.json', build));
+  assert((await quote.body()).equals(expectedQuote), 'Week 4 JSON response differs from the build.');
+  await apiPractice.getByText('HTTP 200. Quote received.', { exact: true }).waitFor();
+  console.log('Week 4 live JSON request passed.');
+
+  await apiPractice.getByRole('button', { name: 'Mark practice complete', exact: true }).click();
+  await apiPractice.getByText('Practice marked complete.', { exact: true }).waitFor();
+  await page.reload({ waitUntil: 'domcontentloaded', timeout: 25_000 });
+  await apiPractice.getByRole('button', { name: 'Mark practice incomplete', exact: true }).waitFor();
+  await page.locator('#practice-progress').getByRole('link', { name: 'Resume practice at Week 5', exact: true }).click();
+  await page.waitForFunction(() => document.activeElement?.id === 'free-react-practice');
+  console.log('Practice completion survived reload and resumed at Week 5.');
 } finally {
   await browser.close();
 }
