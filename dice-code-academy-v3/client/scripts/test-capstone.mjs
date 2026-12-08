@@ -207,9 +207,9 @@ try {
   assert.equal((await student.request.get(url + downloadPath)).status(), 403);
   const users = mongoose.connection.collection('academyusers');
   const payments = mongoose.connection.collection('academypayments');
-  const paymentCountBeforeUnconfiguredCheckout = await payments.countDocuments();
-  const unavailableCheckout = await mutate(student, 'POST', '/api/payments/checkout', { plan: 'self' });
-  assert.equal(unavailableCheckout.status(), 403);
+  const paymentCountBeforeClosedCheckout = await payments.countDocuments();
+  const closedCheckout = await mutate(student, 'POST', '/api/payments/checkout', { plan: 'self' });
+  assert.equal(closedCheckout.status(), 403);
   assert.deepEqual(await (await student.request.get(url + '/api/enrollment-status')).json(),
     { open: false, checkoutAvailable: false });
   assert.equal((await mutate(student, 'POST', '/api/cohort-applications', {})).status(), 403);
@@ -218,8 +218,8 @@ try {
   await free.goto(url + '/#pricing');
   await free.locator('#pricing').getByText(/Public enrollment is closed/).waitFor();
   assert.equal(await free.locator('#pricing').getByRole('button', { name: /^Enroll/ }).count(), 0);
-  assert.deepEqual(await unavailableCheckout.json(), { error: 'Payments are not configured yet' });
-  assert.equal(await payments.countDocuments(), paymentCountBeforeUnconfiguredCheckout, 'Unconfigured checkout must not create a pending payment');
+  assert.deepEqual(await closedCheckout.json(), { error: 'Public enrollment is currently closed.' });
+  assert.equal(await payments.countDocuments(), paymentCountBeforeClosedCheckout, 'Closed checkout must not create a pending payment');
   assert.equal((await users.updateOne({ email: 'instructor@example.test' }, { $set: { role: 'instructor' } })).modifiedCount, 1);
   assert.equal((await users.updateOne({ email: 'mentored@example.test' }, { $set: { plan: 'mentored' } })).modifiedCount, 1);
 
