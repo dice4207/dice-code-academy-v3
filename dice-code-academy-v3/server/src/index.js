@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { fileURLToPath } from 'node:url';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import express from 'express';import helmet from 'helmet';import cookieParser from 'cookie-parser';import rateLimit from 'express-rate-limit';import mongoose from 'mongoose';import bcrypt from 'bcryptjs';import jwt from 'jsonwebtoken';import Stripe from 'stripe';import {z} from 'zod';
 import {User,Progress,Lesson,Cohort,Seat,Submission,Payment,CohortApplication} from './models.js';
 import {courseLessons} from './course.js';
@@ -12,7 +13,19 @@ import { autogradeUpdate, createProjectChecker, readProjectCooldown } from './pr
 import { accountMailer, passwordResetLifetime, verificationLifetime } from './verification-email.js';
 if(!process.env.JWT_SECRET || process.env.JWT_SECRET.length<32) throw Error('Set a strong JWT_SECRET in server/.env');
 if(!process.env.MONGODB_URI) throw Error('Set MONGODB_URI in server/.env');
-await mongoose.connect(process.env.MONGODB_URI);const app=express();app.disable('x-powered-by');app.use(helmet());app.use(cookieParser());
+// Cloud Run's VPC connection can take longer to initialize than one selection window.
+const mongoStartupAttempts = process.env.NODE_ENV === 'production' ? 3 : 1;
+for (let attempt = 1; attempt <= mongoStartupAttempts; attempt += 1) {
+  try {
+    await mongoose.connect(process.env.MONGODB_URI);
+    break;
+  } catch (error) {
+    if (error.name !== 'MongooseServerSelectionError' || attempt === mongoStartupAttempts) throw error;
+    console.warn(`MongoDB startup selection timed out (attempt ${attempt} of ${mongoStartupAttempts}). Retrying.`);
+    await delay(1000);
+  }
+}
+const app=express();app.disable('x-powered-by');app.use(helmet());app.use(cookieParser());
 await CohortApplication.init();
 const gradingCooldown = mongoose.connection.collection('academyratelimits');
 const checkProject = createProjectChecker({ cooldown: gradingCooldown });
