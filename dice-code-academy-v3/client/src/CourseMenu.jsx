@@ -44,6 +44,77 @@ const practiceLabs = [
   { id: 'free-capstone-practice', title: 'capstone debugging exercise', Lab: TaskSaveLab },
 ];
 
+const reflectionKey = 'dice-code-academy:practice-reflection';
+const reflectionPrompts = [
+  'Which exercise would you show someone, and what does it demonstrate?',
+  'Describe one bug or failed request. What did you inspect, change, and retest?',
+  'What would you build or improve next?',
+];
+
+function practiceRecapHref(completedPractice, reflection) {
+  const lines = [
+    '# Dice Jones Code Academy | Free practice recap',
+    '',
+    `${completedPractice.length} of ${practiceLabs.length} Week 4–8 exercises marked complete.`,
+    '',
+    ...practiceLabs.map(({ id, title }, index) =>
+      `- [${completedPractice.includes(id) ? 'x' : ' '}] Week ${index + 4} · ${title}`
+    ),
+    '',
+    '## Portfolio notes',
+    '',
+    ...reflectionPrompts.map(prompt => '- ' + prompt),
+    '',
+  ];
+  if (reflection.trim()) lines.push('### My reflection', '', reflection.trim(), '');
+  const markdown = new TextDecoder().decode(new TextEncoder().encode(lines.join('\n')));
+  return 'data:text/markdown;charset=utf-8,' + encodeURIComponent(markdown);
+}
+
+function PracticeRecap({ completedPractice }) {
+  const [reflection, setReflection] = useState(() => {
+    try {
+      return localStorage.getItem(reflectionKey) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [saveFailed, setSaveFailed] = useState(false);
+
+  function updateReflection(event) {
+    const value = event.target.value;
+    setReflection(value);
+    try {
+      localStorage.setItem(reflectionKey, value);
+      setSaveFailed(false);
+    } catch {
+      setSaveFailed(true);
+    }
+  }
+
+  return <>
+    <details className="lesson-content">
+      <summary>Write a portfolio reflection</summary>
+      <ul>
+        {reflectionPrompts.map(prompt => <li key={prompt}>{prompt}</li>)}
+      </ul>
+      <label htmlFor="practice-reflection">Your reflection</label>
+      <textarea id="practice-reflection" value={reflection} onChange={updateReflection}
+        maxLength={4000} rows={5} aria-describedby="practice-reflection-storage"/>
+      <p className="mini" id="practice-reflection-storage" role="status">
+        {saveFailed
+          ? 'This browser could not save your notes. Download the recap before leaving.'
+          : 'Notes save in this browser and are included in the recap download.'}
+      </p>
+    </details>
+    {(completedPractice.length > 0 || reflection.trim()) && <a
+      className="button outline"
+      href={practiceRecapHref(completedPractice, reflection)}
+      download="academy-free-practice-recap.md"
+    >Download your practice recap</a>}
+  </>;
+}
+
 const setupSteps = [
   ['editor', 'Install Visual Studio Code, your code editor.'],
   ['git', 'Install Git so you can save project history.'],
@@ -198,6 +269,7 @@ export default function CourseMenu() {
             {' · '}{completedPractice.includes(id) ? 'Complete' : 'Incomplete'}
           </li>)}
         </ol>
+        <PracticeRecap completedPractice={completedPractice}/>
       </div>
       <ol className="course-menu-weeks">
         {weeks.map(([title, description], index) => <li key={title}>

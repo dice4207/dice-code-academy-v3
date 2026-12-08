@@ -233,8 +233,8 @@ section[id] {
 .security-activity { display: grid; gap: .75rem; margin-bottom: 0; }
 .security-activity dt { font-weight: 600; }
 .security-activity dd { margin: .25rem 0 0; }
-.capstone-roadmap-progress { display: grid; gap: .35rem; margin-block: .75rem; }
-.capstone-roadmap-progress progress { width: min(100%, 14rem); accent-color: #f5a543; }
+.lab-roadmap-progress { display: grid; gap: .35rem; margin-block: .75rem; }
+.lab-roadmap-progress progress { width: min(100%, 14rem); accent-color: #f5a543; }
 .course-week-actions { flex-shrink: 0; }
 .capstone-guide li + li { margin-top: .5rem; }
 .review:has(.capstone-guide) { width: min(100%, 30rem); }
@@ -260,6 +260,9 @@ section[id] {
 .instructor-progress-list { margin: 0; padding: 0; list-style: none; }
 .instructor-progress-list li { overflow-wrap: anywhere; }
 .instructor-progress-list li:last-child { border-bottom: 0; }
+.instructor-lab-counts { display: grid; gap: .35rem; margin-bottom: 0; }
+.instructor-lab-counts > div { display: grid; grid-template-columns: auto 1fr; gap: .65rem; }
+.instructor-lab-counts dd { margin: 0; }
 
 .lesson-editor { min-width: 0; }
 .lesson-editor > label { margin-bottom: 15px; }
@@ -325,7 +328,7 @@ section[id] {
 .course-menu-weeks strong span { color: #f5a543; }
 .cohort-schedule, .lab-exercises { padding-left: 1.4rem; }
 .cohort-schedule li, .lab-exercises li { margin-bottom: 1rem; }
-.capstone-checklist .check { align-items: baseline; gap: .6rem; }
+.lab-checklist .check { align-items: baseline; gap: .6rem; }
 .cohort-schedule h2 { margin: 0; font-size: 1.2rem; }
 .cohort-schedule p { margin: .4rem 0; }
 .lesson-article .actions + details { margin-top: 1rem; }

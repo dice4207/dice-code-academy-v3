@@ -57,12 +57,15 @@ export default function TaskApiPlayground() {
   const [request, setRequest] = useState(initialRequest);
   const [response, setResponse] = useState(null);
   const hasBody = Object.hasOwn(requestBodies, request.method);
+  const verifiedTask = response?.request.method === 'GET' && response.status === '200 OK'
+    ? response.data.find(task => task.id !== initialTasks[0].id && task.status === 'done')
+    : undefined;
 
   function send(event) {
     event.preventDefault();
     const result = respond(tasks, request);
     setTasks(result.tasks);
-    setResponse(result);
+    setResponse({ ...result, request });
   }
 
   function reset() {
@@ -74,6 +77,16 @@ export default function TaskApiPlayground() {
   return <section aria-labelledby="task-api-playground">
     <h2 id="task-api-playground">TaskFlow API playground</h2>
     <p>Practice with a simulated API. Start with <code>GET /api/tasks</code>, then copy a task’s ID to try <code>PATCH</code> or <code>DELETE</code>.</p>
+    <details className="lesson-content">
+      <summary>Challenge: Create, update, and verify a task</summary>
+      <ol>
+        <li>Choose <code>POST</code> and enter <code>/api/tasks</code>. Send <code>{'{}'}</code> first and read the <code>400 Bad Request</code> response.</li>
+        <li>Keep the same method and path. Send <code>{'{"title":"Write my API notes"}'}</code> and copy the new <code>id</code> from the <code>201 Created</code> response.</li>
+        <li>Choose <code>PATCH</code> and append the copied ID to <code>/api/tasks/</code>. Send <code>{'{"status":"done"}'}</code>.</li>
+        <li>Choose <code>GET</code> and change the path back to <code>/api/tasks</code>. Confirm that the new task appears with status <code>done</code>.</li>
+      </ol>
+      <p role="status">{verifiedTask && 'Challenge complete. The task list includes a new completed task.'}</p>
+    </details>
     <form onSubmit={send}>
       <label>HTTP method
         <select aria-label="HTTP method" value={request.method} onChange={event => {
@@ -101,6 +114,7 @@ export default function TaskApiPlayground() {
     </form>
     <div role="status">
       {response && <div className="lesson-body">
+        <p className="mini">Request sent <code>{response.request.method} {response.request.path.trim()}</code></p>
         <p><strong>{response.status}</strong></p>
         {response.data === undefined ? <p>The response has no body.</p> :
           <pre tabIndex={0} aria-label="Response body"><code>{JSON.stringify(response.data, null, 2)}</code></pre>}

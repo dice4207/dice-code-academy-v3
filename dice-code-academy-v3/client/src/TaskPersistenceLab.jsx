@@ -19,6 +19,11 @@ export default function TaskPersistenceLab() {
   const [prediction, setPrediction] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [queryPriority, setQueryPriority] = useState('');
+  const query = queryPriority ? { priority: queryPriority } : {};
+  const matchingDocuments = queryPriority
+    ? database.filter(task => task.priority === queryPriority)
+    : database;
 
   function save(event) {
     event.preventDefault();
@@ -52,6 +57,7 @@ export default function TaskPersistenceLab() {
     setPrediction('');
     setMessage('');
     setError('');
+    setQueryPriority('');
   }
 
   return <section aria-labelledby="task-persistence-lab">
@@ -91,5 +97,21 @@ export default function TaskPersistenceLab() {
       </div>
     </div>
     <div role="status">{message && <p className="notice">{message}</p>}</div>
+    <details className="lesson-content">
+      <summary>Challenge: Query the saved tasks after a restart</summary>
+      <p>Save a high-priority task and a low-priority task, then use <b>Restart both servers</b>. Filter for high priority below. Check that the saved high-priority task appears, then switch back to <b>All priorities</b> to find both tasks.</p>
+      <label>Filter saved documents by priority
+        <select value={queryPriority} onChange={event => setQueryPriority(event.target.value)}>
+          <option value="">All priorities</option>
+          <option value="low">Low</option>
+          <option value="normal">Normal</option>
+          <option value="high">High</option>
+        </select>
+      </label>
+      <p>In MongoDB, <code>find</code> returns documents matching the filter. An empty filter returns every document. This example runs against the simulated saved list.</p>
+      <pre className="css-code"><code>{`db.tasks.find(${JSON.stringify(query)})`}</code></pre>
+      <p role="status">Showing {matchingDocuments.length} of {database.length} saved documents.</p>
+      <pre className="css-code" tabIndex={0} aria-label="Matching task documents"><code>{JSON.stringify(matchingDocuments, null, 2)}</code></pre>
+    </details>
   </section>;
 }

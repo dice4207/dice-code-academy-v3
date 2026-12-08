@@ -235,6 +235,94 @@ try {
     await page.waitForFunction(() => document.activeElement?.id === 'free-react-practice');
     await practiceProgress.getByRole('link', { name: 'Resume practice at Week 5' }).click();
     assert.equal(new URL(page.url()).hash, '#free-react-practice');
+    const reactPractice = page.locator('#free-react-practice');
+    const renderedTasks = reactPractice.getByRole('region', { name: 'Rendered tasks' });
+    const reactState = reactPractice.getByRole('region', { name: 'React state', exact: true });
+    await reactPractice.getByText('Challenge: Hide a task without deleting it', { exact: true }).click();
+    await reactPractice.getByRole('textbox', { name: 'New React practice task' }).fill('Review state');
+    await reactPractice.getByRole('button', { name: 'Add task', exact: true }).click();
+    const sampleTask = renderedTasks.getByRole('listitem').filter({ hasText: 'Build a React task card' });
+    await sampleTask.getByRole('button', { name: 'Complete task' }).click();
+    const taskFilter = renderedTasks.getByRole('combobox', { name: 'Filter rendered tasks' });
+    await taskFilter.selectOption('todo');
+    await reactPractice.getByText('Challenge complete. One card is visible and both tasks are still in React state.').waitFor();
+    assert.equal(await renderedTasks.getByRole('listitem').count(), 1);
+    const tasksInState = JSON.parse(await reactState.locator('code').textContent());
+    assert.deepEqual(tasksInState.map(({ title, status }) => [title, status]), [
+      ['Build a React task card', 'done'],
+      ['Review state', 'todo'],
+    ]);
+    await taskFilter.selectOption('all');
+    await sampleTask.getByText('Completed', { exact: true }).waitFor();
+
+    const taskApi = page.locator('#free-task-api-practice');
+    await taskApi.getByText('Challenge: Create, update, and verify a task', { exact: true }).click();
+    const method = taskApi.getByRole('combobox', { name: 'HTTP method' });
+    const requestPath = taskApi.getByRole('textbox', { name: 'Request path' });
+    const requestBody = taskApi.getByRole('textbox', { name: 'JSON body' });
+    const responseBody = taskApi.locator('[aria-label="Response body"]');
+    const sendRequest = taskApi.getByRole('button', { name: 'Send request' });
+    await method.selectOption('POST');
+    await requestBody.fill('{}');
+    await sendRequest.click();
+    await taskApi.getByText('Title must contain', { exact: false }).waitFor();
+    await requestBody.fill('{"title":"Write my API notes"}');
+    await sendRequest.click();
+    await taskApi.getByText('201 Created', { exact: true }).last().waitFor();
+    const created = JSON.parse(await responseBody.textContent());
+    assert.equal(created.status, 'todo');
+    await method.selectOption('PATCH');
+    await requestPath.fill('/api/tasks/' + created.id);
+    await sendRequest.click();
+    assert.equal(JSON.parse(await responseBody.textContent()).status, 'done');
+    await method.selectOption('GET');
+    await requestPath.fill('/api/tasks');
+    await sendRequest.click();
+    await taskApi.getByText('Challenge complete. The task list includes a new completed task.', { exact: true }).waitFor();
+    const listedTasks = JSON.parse(await responseBody.textContent());
+    assert.deepEqual(listedTasks.find(task => task.id === created.id), { ...created, status: 'done' });
+
+    const persistence = page.locator('#free-database-practice');
+    const practiceTitle = persistence.getByRole('textbox', { name: 'Practice task title' });
+    const priority = persistence.getByRole('combobox', { name: 'Task priority' });
+    for (const [taskTitle, taskPriority] of [['Fix the save flow', 'high'], ['Polish the labels', 'low']]) {
+      await practiceTitle.fill(taskTitle);
+      await priority.selectOption(taskPriority);
+      await persistence.getByRole('button', { name: 'Save in both APIs' }).click();
+    }
+    await persistence.getByRole('combobox', { name: 'Your prediction' }).selectOption('database');
+    await persistence.getByRole('button', { name: 'Restart both servers' }).click();
+    await persistence.getByRole('region', { name: 'In-memory API', exact: true }).getByText('No saved tasks.').waitFor();
+    await persistence.getByText('Challenge: Query the saved tasks after a restart', { exact: true }).click();
+    const savedFilter = persistence.getByRole('combobox', { name: 'Filter saved documents by priority' });
+    const documents = persistence.locator('[aria-label="Matching task documents"]');
+    await savedFilter.selectOption('high');
+    await persistence.getByText('Showing 1 of 2 saved documents.').waitFor();
+    assert.deepEqual(JSON.parse(await documents.textContent()).map(task => task.title), ['Fix the save flow']);
+    await savedFilter.selectOption('');
+    await persistence.getByText('Showing 2 of 2 saved documents.').waitFor();
+    assert.deepEqual(JSON.parse(await documents.textContent()).map(task => task.title), ['Fix the save flow', 'Polish the labels']);
+
+    const capstoneLab = page.locator('#free-capstone-practice');
+    const practiceRequest = capstoneLab.getByRole('combobox', { name: 'Practice request' });
+    await practiceRequest.selectOption({ label: '400 Bad Request' });
+    const checkDiagnosis = capstoneLab.getByRole('button', { name: 'Check answer', exact: true });
+    await capstoneLab.getByRole('radio', { name: 'Mongoose and MongoDB', exact: true }).check();
+    await checkDiagnosis.click();
+    await capstoneLab.getByText(/^Try again\. Use the request/).waitFor();
+    const retest = capstoneLab.getByRole('region', { name: 'Retest the fix', exact: true });
+    assert.equal(await retest.count(), 0);
+    await capstoneLab.getByRole('radio', { name: 'Express task validation', exact: true }).check();
+    await checkDiagnosis.click();
+    const reloadTasks = retest.getByRole('button', { name: 'Reload the task list' });
+    assert(await reloadTasks.isDisabled());
+    await retest.getByRole('button', { name: 'Retry the save' }).click();
+    await retest.getByText('201 Created', { exact: true }).waitFor();
+    await reloadTasks.click();
+    await retest.getByText('200 OK', { exact: true }).waitFor();
+    assert.equal(await retest.getByText('task-retest-1', { exact: true }).count(), 2);
+    await practiceRequest.selectOption({ label: '500 Internal Server Error' });
+    assert.equal(await retest.count(), 0);
 
     const remainingPractice = [
       '#free-react-practice',
@@ -255,8 +343,26 @@ try {
     const finishedPractice = practiceProgress.getByRole('heading', { name: 'You finished all five free practice exercises!' });
     await finishedPractice.waitFor();
     await practiceProgress.getByText(/^5 of 5 Week/).waitFor();
+    const reflectionToggle = practiceProgress.getByText('Write a portfolio reflection', { exact: true });
+    const reflection = practiceProgress.getByLabel('Your reflection');
+    const reflectionDraft = 'I reproduced a failed request.\nThen I fixed the URL and retried it.';
+    await reflectionToggle.click();
+    await reflection.fill(reflectionDraft);
     await page.reload();
     await finishedPractice.waitFor();
+    await reflectionToggle.click();
+    assert.equal(await reflection.inputValue(), reflectionDraft);
+    const recap = practiceProgress.getByRole('link', { name: 'Download your practice recap' });
+    const [recapDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      recap.click(),
+    ]);
+    assert.equal(recapDownload.suggestedFilename(), 'academy-free-practice-recap.md');
+    const recapContent = await readFile(await recapDownload.path(), 'utf8');
+    assert.match(recapContent, /5 of 5 Week/);
+    assert.equal(recapContent.match(/^- \[x\] Week /gm).length, 5);
+    assert.match(recapContent, /## Portfolio notes/);
+    assert(recapContent.includes('### My reflection\n\n' + reflectionDraft));
     assert.equal(await welcome.getByRole('link', { name: /Resume at Week/ }).count(), 0);
     assert.equal(await welcome.getByRole('link', { name: 'View free practice progress' }).getAttribute('href'), '#practice-progress');
     await practiceProgress.getByText('Preview the TaskFlow capstone', { exact: true }).click();
@@ -275,6 +381,9 @@ try {
     await capstonePractice.getByRole('button', { name: 'Mark practice incomplete' }).click();
     await practiceProgress.getByText(/^4 of 5 Week/).waitFor();
     await finishedPractice.waitFor({ state: 'hidden' });
+    assert.match(decodeURIComponent(await recap.getAttribute('href')), /- \[ \] Week 8/);
+    await reflection.fill('');
+    assert(!decodeURIComponent(await recap.getAttribute('href')).includes(reflectionDraft));
     await practiceProgress.getByRole('link', { name: 'Resume practice at Week 8' }).click();
     assert.equal(new URL(page.url()).hash, '#free-capstone-practice');
     assert.equal(await editor.inputValue(), draft);

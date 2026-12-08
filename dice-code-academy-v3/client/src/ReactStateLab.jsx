@@ -17,6 +17,9 @@ export default function ReactStateLab() {
   const [title, setTitle] = useState('');
   const [error, setError] = useState('');
   const visibleTasks = filter === 'all' ? tasks : tasks.filter(task => task.status === filter);
+  const sampleComplete = tasks.some(task => task.id === 'demo' && task.status === 'done');
+  const oneOpenTask = tasks.length === 2 && tasks.some(task => task.id !== 'demo' && task.status === 'todo');
+  const challengeComplete = sampleComplete && oneOpenTask && filter === 'todo';
 
   function addTask(event) {
     event.preventDefault();
@@ -78,6 +81,21 @@ export default function ReactStateLab() {
         <pre tabIndex={0}><code>{JSON.stringify(tasks, null, 2)}</code></pre>
       </section>
     </div>
+    <details className="lesson-content">
+      <summary>Challenge: Hide a task without deleting it</summary>
+      <p>Start with a fresh lab. Predict how many cards will be visible and how many task objects will still be in React state after these steps.</p>
+      <ol>
+        <li>Add one new task and leave it open.</li>
+        <li>Complete the sample task, <b>Build a React task card</b>.</li>
+        <li>Set <b>Filter rendered tasks</b> to <b>Open tasks</b>.</li>
+      </ol>
+      <p role="status">
+        {challengeComplete
+          ? 'Challenge complete. One card is visible and both tasks are still in React state.'
+          : 'Compare the rendered list with the React state panel as you work.'}
+      </p>
+      <p>Switch back to <b>All tasks</b> to see the completed task again. The filter changes what the list displays.</p>
+    </details>
     <details className="lesson-content">
       <summary>How React updates this view</summary>
       <ul>

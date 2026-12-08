@@ -6,7 +6,7 @@ import {User,Progress,Lesson,Cohort,Seat,Submission,Payment,CohortApplication} f
 import {courseLessons} from './course.js';
 import { curriculum } from '../../client/src/curriculum.js';
 import { liveSessions } from '../../client/src/cohortSchedule.js';
-import { taskFlowLabs } from '../../client/src/taskFlowLabs.js';
+import { labChecksForWeek } from '../../client/src/taskFlowLabs.js';
 import { createCheckoutSession } from './payments.js';
 import { autogradeUpdate, createProjectChecker, readProjectCooldown } from './project-autograde.js';
 import { accountMailer, passwordResetLifetime, verificationLifetime } from './verification-email.js';
@@ -613,25 +613,33 @@ app.get('/api/lessons/week-8/starter', auth, paid, (req, res) => {
   res.download(capstoneStarter, 'week-8-mern-task-tracker.zip');
 });
 app.get('/api/progress',auth,wrap(async(req,res)=>res.json(await Progress.find({user:req.user.id}).lean())));
-const capstoneCheck = z.enum(taskFlowLabs[8].checks);
-const capstoneChecklistChange = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('import'), checks: z.array(capstoneCheck).max(taskFlowLabs[8].checks.length) }),
-  z.object({ action: z.literal('toggle'), check: capstoneCheck, checked: z.boolean() }),
-]);
-app.get('/api/progress/week-8/checklist', auth, paid, wrap(async (req, res) => {
-  const progress = await Progress.findOne({ user: req.user.id, week: 8 }).select('capstoneChecks').lean();
-  res.set('Cache-Control', 'private, no-store').json({ checks: progress?.capstoneChecks ?? [] });
+const labChecklistPath = '/api/progress/week-:week([1-8])/checklist';
+const labChecklistField = week => week === 8 ? 'capstoneChecks' : 'labChecks';
+app.get(labChecklistPath, auth, paid, wrap(async (req, res) => {
+  const week = Number(req.params.week);
+  const field = labChecklistField(week);
+  const progress = await Progress.findOne({ user: req.user.id, week }).select(field).lean();
+  res.set('Cache-Control', 'private, no-store').json({ checks: progress?.[field] ?? [] });
 }));
-app.patch('/api/progress/week-8/checklist', auth, paid, wrap(async (req, res) => {
-  const change = parse(capstoneChecklistChange, req.body);
-  const filter = { user: req.user.id, week: 8 };
+app.patch(labChecklistPath, auth, paid, wrap(async (req, res) => {
+  const week = Number(req.params.week);
+  const field = labChecklistField(week);
+  const checks = labChecksForWeek(week);
+  const check = z.enum(checks);
+  const toggle = z.object({ action: z.literal('toggle'), check, checked: z.boolean() });
+  const schema = week === 8 ? z.discriminatedUnion('action', [
+    z.object({ action: z.literal('import'), checks: z.array(check).max(checks.length) }),
+    toggle,
+  ]) : toggle;
+  const change = parse(schema, req.body);
+  const filter = { user: req.user.id, week };
   const update = change.action === 'import'
     ? [{ $set: {
       completed: { $ifNull: ['$completed', false] },
       capstoneChecks: { $ifNull: ['$capstoneChecks', { $literal: [...new Set(change.checks)] }] },
     } }]
-    : { [change.checked ? '$addToSet' : '$pull']: { capstoneChecks: change.check } };
-  const save = () => Progress.findOneAndUpdate(filter, update, { new: true, upsert: true }).select('capstoneChecks').lean();
+    : { [change.checked ? '$addToSet' : '$pull']: { [field]: change.check } };
+  const save = () => Progress.findOneAndUpdate(filter, update, { new: true, upsert: true }).select(field).lean();
   let progress;
   try {
     progress = await save();
@@ -639,7 +647,7 @@ app.patch('/api/progress/week-8/checklist', auth, paid, wrap(async (req, res) =>
     if (error.code !== 11000) throw error;
     progress = await save();
   }
-  res.set('Cache-Control', 'private, no-store').json({ checks: progress.capstoneChecks ?? [] });
+  res.set('Cache-Control', 'private, no-store').json({ checks: progress[field] ?? [] });
 }));
 app.put('/api/progress/:week',auth,paid,wrap(async(req,res)=>{const week=Number(req.params.week);if(!Number.isInteger(week)||week<1||week>8)return res.sendStatus(400);const {completed}=parse(z.object({completed:z.boolean()}),req.body);const doc=await Progress.findOneAndUpdate({user:req.user.id,week},{$set:{completed}},{upsert:true,new:true,runValidators:true});res.json(doc)}));
 app.get('/api/cohorts',wrap(async(req,res)=>{const cohorts=await Cohort.find().sort({startDate:1}).lean();const results=cohorts.map(c=>({...c,meetingUrl:undefined}));res.json(results)}));
@@ -739,13 +747,15 @@ app.get('/api/instructor/stats', auth, instructor, wrap(async (req, res) => {
   });
 }));
 app.get('/api/instructor/student-progress', auth, instructor, wrap(async (req, res) => {
-  const { page, q, plan, capstoneStatus } = parse(z.object({
+  const { page, q, plan, capstoneStatus, nextWeek } = parse(z.object({
     page: z.coerce.number().int().min(1).max(10000).default(1),
     q: z.string().trim().max(200).default(''),
     plan: z.enum(['self', 'mentored']).optional(),
     capstoneStatus: z.enum(['none', 'submitted', 'reviewed']).optional(),
+    nextWeek: z.coerce.number().int().min(1).max(curriculum.length).optional(),
   }), req.query);
   const pageSize = 25;
+  const weeks = curriculum.map((_, index) => index + 1);
   const enrolled = { role: 'student', plan: plan ?? { $in: ['self', 'mentored'] } };
   if (q) {
     const match = literalSearch(q);
@@ -775,6 +785,20 @@ app.get('/api/instructor/student-progress', auth, instructor, wrap(async (req, r
     { $sort: { createdAt: -1, _id: -1 } },
     { $project: { name: 1, email: 1, plan: 1 } },
     ...(capstoneStatus ? [...latestCapstone, { $match: { capstoneStatus } }] : []),
+    ...(nextWeek ? [
+      { $lookup: {
+        from: Progress.collection.name,
+        localField: '_id',
+        foreignField: 'user',
+        pipeline: [
+          { $match: { completed: true, week: { $gte: 1, $lte: nextWeek } } },
+          { $project: { _id: 0, week: 1 } },
+        ],
+        as: 'completedThroughWeek',
+      } },
+      { $match: { $expr: { $setEquals: ['$completedThroughWeek.week', weeks.slice(0, nextWeek - 1)] } } },
+      { $unset: 'completedThroughWeek' },
+    ] : []),
     { $facet: {
       students: [
         { $skip: (page - 1) * pageSize },
@@ -785,32 +809,50 @@ app.get('/api/instructor/student-progress', auth, instructor, wrap(async (req, r
     } },
   ]);
   const studentIds = students.map(student => student._id);
-  const counts = await Progress.aggregate([
-      { $match: {
-        user: { $in: studentIds },
-        $or: [{ week: 8 }, { completed: true, week: { $in: [1, 2, 3, 4, 5, 6, 7] } }],
-      } },
+  const progress = new Map(studentIds.map(id => [String(id), {
+    completed: new Set(),
+    labCheckCounts: weeks.map(() => 0),
+    weeklyProjects: weeks.map(() => null),
+  }]));
+  const [rows, latestProjects] = await Promise.all([
+    Progress.find({ user: { $in: studentIds }, week: { $in: weeks } })
+      .select('user week completed labChecks capstoneChecks').lean(),
+    Submission.aggregate([
+      { $match: { user: { $in: studentIds }, week: { $in: weeks.slice(0, -1) } } },
+      { $sort: { user: 1, week: 1, createdAt: -1, _id: -1 } },
       { $group: {
-        _id: '$user',
-        weeks: { $addToSet: { $cond: ['$completed', '$week', null] } },
-        completedCapstoneChecks: { $max: { $cond: [
-          { $eq: ['$week', 8] },
-          { $size: { $setIntersection: [{ $ifNull: ['$capstoneChecks', []] }, { $literal: taskFlowLabs[8].checks }] } },
-          0,
-        ] } },
+        _id: { user: '$user', week: '$week' },
+        submissionId: { $first: '$_id' },
+        status: { $first: '$status' },
       } },
+    ]),
   ]);
-  const progress = new Map(counts.map(entry => [String(entry._id), entry]));
+  for (const row of rows) {
+    const studentProgress = progress.get(String(row.user));
+    if (row.completed) studentProgress.completed.add(row.week);
+    const savedChecks = row[labChecklistField(row.week)] ?? [];
+    studentProgress.labCheckCounts[row.week - 1] = labChecksForWeek(row.week)
+      .filter(check => savedChecks.includes(check)).length;
+  }
+  for (const { _id: { user, week }, submissionId, status } of latestProjects) {
+    progress.get(String(user)).weeklyProjects[week - 1] = { submissionId, status };
+  }
   res.set('Cache-Control', 'private, no-store').json({
     total: count[0]?.total ?? 0,
     page,
     pageSize,
     students: students.map(student => {
-      const entry = progress.get(String(student._id));
+      const { completed, labCheckCounts, weeklyProjects } = progress.get(String(student._id));
+      if (student.capstoneSubmissionId) {
+        weeklyProjects[7] = { submissionId: student.capstoneSubmissionId, status: student.capstoneStatus };
+      }
       return {
         ...student,
-        completedWeeks: entry?.weeks.filter(week => week !== null).length ?? 0,
-        completedCapstoneChecks: entry?.completedCapstoneChecks ?? 0,
+        completedWeeks: completed.size,
+        nextIncompleteWeek: weeks.find(week => !completed.has(week)) ?? null,
+        labCheckCounts,
+        weeklyProjects,
+        completedCapstoneChecks: labCheckCounts[7],
       };
     }),
   });

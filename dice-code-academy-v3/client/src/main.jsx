@@ -8,7 +8,7 @@ import { createPortal } from 'react-dom';
 import { Eye, EyeOff } from 'lucide-react';
 import { curriculum } from './curriculum.js';
 import TeachingAgenda from './TeachingAgenda.jsx';
-import { taskFlowLabs } from './taskFlowLabs.js';
+import { labChecksForWeek, taskFlowLabs } from './taskFlowLabs.js';
 import { CohortSchedulePage, TaskFlowLab, TaskFlowOverview, WeekOneLab } from './CohortAndLab.jsx';
 import CohortEnrollment from './CohortEnrollment.jsx';
 import CohortLaunch from './CohortLaunch.jsx';
@@ -408,10 +408,12 @@ function CapstoneGuide({ review = false }) {
   </details>;
 }
 
-function RecentFeedback({ submissions }) {
+function RecentFeedback({ submissions, latestByWeek }) {
   const reviewTime = submission => Date.parse(submission.updatedAt || submission.createdAt) || 0;
-  const recent = submissions
-    .filter(submission => submission.status === 'reviewed' && submission.feedback?.trim())
+  const reviewedByWeek = latestSubmissionsByWeek(submissions.filter(
+    submission => submission.status === 'reviewed' && submission.feedback?.trim()
+  ));
+  const recent = [...reviewedByWeek.values()]
     .sort((first, second) => reviewTime(second) - reviewTime(first))
     .slice(0, 3);
 
@@ -422,6 +424,7 @@ function RecentFeedback({ submissions }) {
     <ul className="recent-feedback-list">
       {recent.map(submission => {
         const date = reviewTime(submission);
+        const latest = latestByWeek.get(submission.week);
         return <li key={submission._id}>
           <a href={'#submission-' + submission._id}>
             Week {submission.week} · {curriculum[submission.week - 1]?.[0] ?? 'Project'}
@@ -429,6 +432,9 @@ function RecentFeedback({ submissions }) {
           {date > 0 && <time dateTime={new Date(date).toISOString()}>
             {new Date(date).toLocaleDateString(undefined, { dateStyle: 'medium' })}
           </time>}
+          {latest?.status === 'submitted' && <div>
+            <a href={'#submission-' + latest._id}>Newer submission awaiting review</a>
+          </div>}
         </li>;
       })}
     </ul>
@@ -477,12 +483,36 @@ function LessonBody({ lesson }) {
   </div>;
 }
 
-function WeeklyRoadmap({ progress, lessons, submissions, latestByWeek, onMark, onChooseProject }) {
-  const completedWeeks = new Set(progress.filter(item => item.completed).map(item => item.week));
-  const next = curriculum.findIndex((_, index) => !completedWeeks.has(index + 1));
-  const capstoneChecks = taskFlowLabs[8].checks;
-  const savedCapstoneChecks = progress.find(item => item.week === 8)?.capstoneChecks ?? [];
-  const completedCapstoneChecks = capstoneChecks.filter(check => savedCapstoneChecks.includes(check)).length;
+const lessonBookmarkKey = (studentId, week) => 'dice-code-academy:lesson-bookmark:' + studentId + ':' + week;
+
+function readLessonBookmark(studentId, week) {
+  try {
+    return localStorage.getItem(lessonBookmarkKey(studentId, week));
+  } catch {
+    return null;
+  }
+}
+
+function roadmapChecklist(week, progress) {
+  const checks = labChecksForWeek(week);
+  const savedChecks = (week === 8 ? progress?.capstoneChecks : progress?.labChecks) ?? [];
+  const checked = checks.filter(check => savedChecks.includes(check)).length;
+  return { checked, total: checks.length, started: checked > 0 && checked < checks.length };
+}
+
+function WeeklyRoadmap({ studentId, progress, lessons, submissions, latestByWeek, drafts, onMark, onChooseProject }) {
+  const progressByWeek = new Map(progress.map(item => [item.week, item]));
+  const next = curriculum.findIndex((_, index) => !progressByWeek.get(index + 1)?.completed);
+  const nextWeek = next + 1;
+  const nextChecklist = nextWeek ? roadmapChecklist(nextWeek, progressByWeek.get(nextWeek)) : null;
+  const resumeLab = nextChecklist?.started;
+  const bookmarkedId = nextWeek ? readLessonBookmark(studentId, nextWeek) : null;
+  const bookmarkedLesson = lessons.find(lesson => lesson._id === bookmarkedId && lesson.week === nextWeek);
+  const projectWeeks = curriculum.map((_, index) => index + 1);
+  const submittedWeeks = projectWeeks.filter(week => latestByWeek.has(week));
+  const reviewedWeeks = submittedWeeks.filter(week => latestByWeek.get(week).status === 'reviewed');
+  const readyToSubmit = projectWeeks.find(week => progressByWeek.get(week)?.completed && !latestByWeek.has(week));
+  const draftWeeks = projectWeeks.filter(week => drafts[week]?.url || drafts[week]?.notes);
 
   useEffect(() => {
     function focusWeek() {
@@ -499,21 +529,58 @@ function WeeklyRoadmap({ progress, lessons, submissions, latestByWeek, onMark, o
   return <>
     {next === -1
       ? <CourseFinish capstone={latestByWeek.get(8)} onChooseProject={onChooseProject}/>
-      : <div className="panel course-resume">
-        <h3>Continue your course</h3>
-        <p>Week {next + 1} · {curriculum[next][0]}</p>
-        <a className="button" href={'#course-week-' + (next + 1)}>
-          Open Week {next + 1}
-        </a>
-      </div>}
-    <RecentFeedback submissions={submissions}/>
+      : <section className="panel course-resume" aria-labelledby="continue-course-heading">
+        <h3 id="continue-course-heading">Continue your course</h3>
+        <p>Week {nextWeek} · {curriculum[next][0]}</p>
+        {resumeLab && <p className="mini">{nextChecklist.checked} of {nextChecklist.total} lab checklist items checked</p>}
+        <div className="actions">
+          {resumeLab && <a className="button" href={'#lesson/week-' + nextWeek + '-lab'}>
+            Resume Week {nextWeek} lab
+          </a>}
+          {bookmarkedLesson && <a className={resumeLab ? 'button outline' : 'button'} href={lessonLink(bookmarkedLesson)}>
+            Resume lesson: {bookmarkedLesson.title}
+          </a>}
+          <a className={resumeLab || bookmarkedLesson ? 'button outline' : 'button'} href={'#course-week-' + nextWeek}>
+            Open Week {nextWeek}
+          </a>
+        </div>
+      </section>}
+    <section className="panel course-resume" aria-labelledby="weekly-project-progress">
+      <h3 id="weekly-project-progress">Weekly project progress</h3>
+      <p>{submittedWeeks.length} of {projectWeeks.length} weeks submitted · {submittedWeeks.length - reviewedWeeks.length} awaiting review · {reviewedWeeks.length} reviewed</p>
+      <details className="lesson-content">
+        <summary>Certificate requirements</summary>
+        <p>Your certificate is available when the latest submission for each of the eight weeks has been reviewed.</p>
+        <ul>
+          {projectWeeks.map(week => {
+            const submission = latestByWeek.get(week);
+            const href = submission ? '#submission-' + submission._id : '#lesson/week-' + week + '-lab';
+            const status = !submission ? 'Project needed' : submission.status === 'reviewed' ? 'Reviewed' : 'Awaiting review';
+            return <li key={week}><a href={href}>Week {week}</a> · {status}</li>;
+          })}
+        </ul>
+      </details>
+      <div className="actions">
+        {readyToSubmit && !draftWeeks.includes(readyToSubmit) &&
+          <button type="button" className="outline" onClick={() => onChooseProject(readyToSubmit)}>
+            Submit Week {readyToSubmit} project
+          </button>}
+        {draftWeeks.map(week => <button key={week} type="button" className="outline" onClick={() => onChooseProject(week)}>
+          Resume Week {week} draft
+        </button>)}
+      </div>
+    </section>
+    <RecentFeedback submissions={submissions} latestByWeek={latestByWeek}/>
     <h3>Your weekly roadmap</h3>
     <p><a href="#lesson/taskflow-labs">Weeks 2–8 TaskFlow lab milestones</a></p>
     <div className="weeklist">
       {curriculum.map(([title, project], index) => {
         const week = index + 1;
-        const complete = completedWeeks.has(week);
+        const weekProgress = progressByWeek.get(week);
+        const complete = Boolean(weekProgress?.completed);
         const latest = latestByWeek.get(week);
+        const checklist = roadmapChecklist(week, weekProgress);
+        const meterId = 'roadmap-checklist-' + week;
         return <div className="weekrow course-anchor" key={week} id={'course-week-' + week} tabIndex={-1}>
           <div>
             <b>Week {week} · {title}</b>
@@ -528,13 +595,15 @@ function WeeklyRoadmap({ progress, lessons, submissions, latestByWeek, onMark, o
               )}
             </ul>
             {week === 1 && <p><a href="#lesson/week-1-lab">Week 1 portfolio lab and rubric</a></p>}
-            {week > 1 && <p><a href={'#lesson/week-' + week + '-lab'}>Open Week {week} TaskFlow lab</a></p>}
-            {week === 8 && <div className="capstone-roadmap-progress">
-              <label htmlFor="capstone-roadmap-progress">
-                {completedCapstoneChecks} of {capstoneChecks.length} capstone checklist items checked
+            {week > 1 && <p><a href={'#lesson/week-' + week + '-lab'}>
+              {checklist.started ? 'Resume' : 'Open'} Week {week} TaskFlow lab
+            </a></p>}
+            <div className="lab-roadmap-progress">
+              <label htmlFor={meterId}>
+                {checklist.checked} of {checklist.total} {week === 8 ? 'capstone' : 'lab'} checklist items checked
               </label>
-              <progress id="capstone-roadmap-progress" value={completedCapstoneChecks} max={capstoneChecks.length}/>
-            </div>}
+              <progress id={meterId} value={checklist.checked} max={checklist.total}/>
+            </div>
             {week === 8 && <p>Supplemental example · <a href="/api/lessons/week-8/starter" download>Download the MERN task tracker starter</a></p>}
             <p>{latest
               ? <a href={'#submission-' + latest._id}>{latest.status === 'reviewed' ? 'Read instructor feedback' : 'Project awaiting review'}</a>
@@ -635,7 +704,7 @@ function CourseCertificate({ name, latestByWeek }) {
 }
 function Student({user,hash}){const [progress,setProgress]=useState([]),[lessons,setLessons]=useState([]),[cohorts,setCohorts]=useState([]),[classes,setClasses]=useState([]),[submissions,setSubmissions]=useState([]),[drafts,setDrafts]=useState(()=>readProjectDrafts(user.id)),[week,setWeek]=useState(()=>hash==='#submit-capstone'?8:drafts.lastWeek??1),[notice,setNotice]=useState(''),[ready,setReady]=useState(false);const submissionVersion=useRef(0);async function load(){const version=submissionVersion.current;const requests=[api('/progress'),api('/cohorts'),api('/my-classes'),api('/submissions')];if(user.plan!=='free')requests.push(api('/lessons'));const r=await Promise.all(requests);setProgress(r[0]);setCohorts(r[1]);setClasses(r[2]);if(version===submissionVersion.current)setSubmissions(r[3]);setLessons(r[4]||[]);setReady(true)}useEffect(()=>{load().catch(e=>setNotice(e.message))},[user.plan]);async function mark(n){try{const done=progress.some(p=>p.week===n&&p.completed);await api('/progress/'+n,{method:'PUT',body:JSON.stringify({completed:!done})});await load()}catch(e){setNotice(e.message)}}const submissionInFlight = useRef(false);
 const [submitting, setSubmitting] = useState(false);
-const [submissionNotice, setSubmissionNotice] = useState('');
+const [submissionNotice, setSubmissionNotice] = useState(null);
 const [newSubmissionId, setNewSubmissionId] = useState(null);
 const saveAutograde = useCallback((id, autograde) => {
   submissionVersion.current += 1;
@@ -656,7 +725,7 @@ async function submit(event) {
   if (submissionInFlight.current) return;
   submissionInFlight.current = true;
   setSubmitting(true);
-  setSubmissionNotice('');
+  setSubmissionNotice(null);
   try {
     const saved = await api('/submissions', {
       method: 'POST',
@@ -667,9 +736,12 @@ async function submit(event) {
     setNewSubmissionId(saved._id);
     writeProjectDraft(user.id, week, null, { url, notes });
     setDrafts(current => ({ ...current, [week]: undefined }));
-    setSubmissionNotice('Project submitted for instructor review.');
+    setSubmissionNotice({
+      message: `Week ${saved.week} project submitted for instructor review.`,
+      submissionId: saved._id,
+    });
   } catch (error) {
-    setSubmissionNotice('Could not submit your project. ' + error.message);
+    setSubmissionNotice({ message: 'Could not submit your project. ' + error.message });
   } finally {
     submissionInFlight.current = false;
     setSubmitting(false);
@@ -683,13 +755,17 @@ const revisionProjectUrl = revision ? httpsProjectUrl(revision.url)?.href : null
 
 const chooseProject = useCallback(projectWeek => {
   if (submissionInFlight.current) return;
-  setSubmissionNotice('');
+  setSubmissionNotice(null);
   setWeek(projectWeek);
-  document.getElementById('project-url')?.focus();
+  const projectUrl = document.getElementById('project-url');
+  projectUrl?.scrollIntoView({ block: 'center' });
+  projectUrl?.focus({ preventScroll: true });
 }, []);
 
 useEffect(() => {
-  if (hash === '#submit-capstone' && ready && user.plan !== 'free') chooseProject(8);
+  if (!ready || user.plan === 'free') return;
+  const targetWeek = hash === '#submit-capstone' ? 8 : /^#submit-week-([1-7])$/.exec(hash)?.[1];
+  if (targetWeek) chooseProject(Number(targetWeek));
 }, [hash, ready, user.plan, chooseProject]);
 
 useEffect(() => {
@@ -706,7 +782,7 @@ return  <section className="section" id="dashboard"><div className="eyebrow">STU
     <a className="button" href="#starter-path">Open my free course</a>
     <a className="button outline" href="#pricing">Compare course plans</a>
   </div>
-</section>:<>{ready && <><WeeklyRoadmap progress={progress} lessons={lessons} submissions={submissions} latestByWeek={latestByWeek} onMark={mark} onChooseProject={chooseProject}/><CourseCertificate name={user.name} latestByWeek={latestByWeek}/></>}<div className="panel"><h3>{revision ? 'Submit a revision for Week ' + revision.week : 'Submit a project for feedback'}</h3><form className="project-form" onSubmit={submit}><fieldset className="project-fields" disabled={submitting} aria-label="Project submission"><label><span id="project-week-label">Week</span><select aria-labelledby="project-week-label" value={week} onChange={event => { setWeek(Number(event.target.value)); setSubmissionNotice(''); }}>{curriculum.map((c,i)=><option key={i} value={i+1}>Week {i+1}: {c[0]}</option>)}</select></label>{revision && <>
+</section>:<>{ready && <><WeeklyRoadmap studentId={user.id} progress={progress} lessons={lessons} submissions={submissions} latestByWeek={latestByWeek} drafts={drafts} onMark={mark} onChooseProject={chooseProject}/><CourseCertificate name={user.name} latestByWeek={latestByWeek}/></>}<div className="panel"><h3>{revision ? 'Submit a revision for Week ' + revision.week : 'Submit a project for feedback'}</h3><form className="project-form" onSubmit={submit}><fieldset className="project-fields" disabled={submitting} aria-label="Project submission"><label><span id="project-week-label">Week</span><select aria-labelledby="project-week-label" value={week} onChange={event => { setWeek(Number(event.target.value)); setSubmissionNotice(null); }}>{curriculum.map((c,i)=><option key={i} value={i+1}>Week {i+1}: {c[0]}</option>)}</select></label>{revision && <>
   {revision.feedback && <details className="lesson-content">
     <summary>Review previous feedback</summary>
     <p className="project-feedback">{revision.feedback}</p>
@@ -720,9 +796,15 @@ return  <section className="section" id="dashboard"><div className="eyebrow">STU
   }}>Use previous project URL</button>
 </div>}
 <ProjectGradingHelp url={url}/>
-{Number(week) === 1 && <p><a href="#lesson/week-1-lab">View the Week 1 lab and rubric</a>.</p>}{Number(week) === 8 && <CapstoneGuide/>}<label>Notes<textarea maxLength={3000} value={notes} onChange={event=>editProjectDraft({notes:event.target.value})}/></label>
+<p><a href={'#lesson/week-' + week + '-lab'}>{week === 1 ? 'View the Week 1 lab and rubric' : 'View the Week ' + week + ' lab'}</a></p>
+{Number(week) === 8 && <CapstoneGuide/>}<label>Notes<textarea maxLength={3000} value={notes} onChange={event=>editProjectDraft({notes:event.target.value})}/></label>
 {(url || notes) && <p className="mini">{draftStorageAvailable ? 'Draft saved in this tab.' : 'This browser could not save your draft.'}</p>}
-<button>{submitting ? 'Submitting…' : revision ? 'Send revision' : 'Submit project'}</button></fieldset><div role="status">{submissionNotice && <p className="notice">{submissionNotice}</p>}</div></form></div><h3>My submissions</h3>{submissions.length?submissions.map(s=><div className="weekrow course-anchor" id={'submission-' + s._id} tabIndex={-1} key={s._id}><div><b>Week {s.week} · {s.status}</b><p><a href={s.url} target="_blank" rel="noreferrer">View submission</a></p><ProjectAutograde submission={s} api={api} automatically={newSubmissionId === s._id} onResult={saveAutograde}/>{s.notes&&<p className="project-feedback"><strong>Your submission notes</strong>{s.notes}</p>}{s.feedback&&<ProjectFeedback>{s.feedback}</ProjectFeedback>}<div className="actions">{s.status === 'reviewed' && latestByWeek.get(s.week)?._id === s._id && <button type="button" className="outline" onClick={() => chooseProject(s.week)}>Start revision</button>}<PreviousSubmission submission={s}/></div></div></div>):<p>No projects submitted yet.</p>}</>}{user.plan==='mentored'&&<><h3>Your live classes</h3><p><a href="#cohort-schedule">View the weekly cohort schedule</a>. Your instructor provides session start times and Zoom links.</p>{classes.map(c=><div className="weekrow" key={c.id}><div><b>{c.name}</b><p>Starts {new Date(c.startDate).toLocaleDateString()} · {c.timezone}</p><p>{c.sessions?.length ? c.sessions.map(session => session.day + ' (' + session.minutes + ' minutes)').join(' · ') : c.sessionDays?.join(' and ')}</p>{c.meetingUrl&&<a href={c.meetingUrl} target="_blank" rel="noreferrer">Join class meeting</a>}</div></div>)}{cohorts.map(c=><div className="weekrow" key={c._id}><div><b>{c.name}</b><p>{c.filled}/{c.capacity} seats · Starts {new Date(c.startDate).toLocaleDateString()}</p></div><button disabled={c.filled>=c.capacity} onClick={()=>join(c._id)}>Join cohort</button></div>)}</>}{notice&&<p role="status" className="notice">{notice}</p>}</section>}
+<button>{submitting ? 'Submitting…' : revision ? 'Send revision' : 'Submit project'}</button></fieldset><div role="status">
+  {submissionNotice && <div className="notice">
+    {submissionNotice.message}
+    {submissionNotice.submissionId && <> <a href={'#submission-' + submissionNotice.submissionId}>View what you submitted</a></>}
+  </div>}
+</div></form></div><h3>My submissions</h3>{submissions.length?submissions.map(s=><div className="weekrow course-anchor" id={'submission-' + s._id} tabIndex={-1} key={s._id}><div><b>Week {s.week} · {s.status}</b><p><a href={s.url} target="_blank" rel="noreferrer">View submission</a></p><ProjectAutograde submission={s} api={api} automatically={newSubmissionId === s._id} onResult={saveAutograde}/>{s.notes&&<p className="project-feedback"><strong>Your submission notes</strong>{s.notes}</p>}{s.feedback&&<ProjectFeedback>{s.feedback}</ProjectFeedback>}<div className="actions">{s.status === 'reviewed' && latestByWeek.get(s.week)?._id === s._id && <button type="button" className="outline" onClick={() => chooseProject(s.week)}>Start revision</button>}<PreviousSubmission submission={s}/></div></div></div>):<p>No projects submitted yet.</p>}</>}{user.plan==='mentored'&&<><h3>Your live classes</h3><p><a href="#cohort-schedule">View the weekly cohort schedule</a>. Your instructor provides session start times and Zoom links.</p>{classes.map(c=><div className="weekrow" key={c.id}><div><b>{c.name}</b><p>Starts {new Date(c.startDate).toLocaleDateString()} · {c.timezone}</p><p>{c.sessions?.length ? c.sessions.map(session => session.day + ' (' + session.minutes + ' minutes)').join(' · ') : c.sessionDays?.join(' and ')}</p>{c.meetingUrl&&<a href={c.meetingUrl} target="_blank" rel="noreferrer">Join class meeting</a>}</div></div>)}{cohorts.map(c=><div className="weekrow" key={c._id}><div><b>{c.name}</b><p>{c.filled}/{c.capacity} seats · Starts {new Date(c.startDate).toLocaleDateString()}</p></div><button disabled={c.filled>=c.capacity} onClick={()=>join(c._id)}>Join cohort</button></div>)}</>}{notice&&<p role="status" className="notice">{notice}</p>}</section>}
 const capstoneStatusLabels = {
   none: 'Not submitted',
   submitted: 'Awaiting review',
@@ -737,6 +819,7 @@ function InstructorStudentProgress({ rosterView, focusRoster }) {
   const [search, setSearch] = useState(() => rosterView.current?.search ?? '');
   const [plan, setPlan] = useState(() => rosterView.current?.plan ?? '');
   const [capstoneStatus, setCapstoneStatus] = useState(() => rosterView.current?.capstoneStatus ?? '');
+  const [nextWeek, setNextWeek] = useState(() => rosterView.current?.nextWeek ?? '');
   const [page, setPage] = useState(() => rosterView.current?.page ?? 1);
   const [refresh, setRefresh] = useState(0);
   const heading = useRef(null);
@@ -754,12 +837,17 @@ function InstructorStudentProgress({ rosterView, focusRoster }) {
     else setPage(next);
   }
 
+  function rememberRoster() {
+    rosterView.current = { query, search, plan, capstoneStatus, nextWeek, page };
+  }
+
   useEffect(() => {
     const controller = new AbortController();
     const params = new URLSearchParams({ page });
     if (search) params.set('q', search);
     if (plan) params.set('plan', plan);
     if (capstoneStatus) params.set('capstoneStatus', capstoneStatus);
+    if (nextWeek) params.set('nextWeek', nextWeek);
     api('/instructor/student-progress?' + params, { signal: controller.signal }).then(result => {
       if (controller.signal.aborted) return;
       const lastPage = Math.max(1, Math.ceil(result.total / result.pageSize));
@@ -775,9 +863,9 @@ function InstructorStudentProgress({ rosterView, focusRoster }) {
       setLoading(false);
     });
     return () => controller.abort();
-  }, [search, plan, capstoneStatus, page, refresh]);
+  }, [search, plan, capstoneStatus, nextWeek, page, refresh]);
 
-  const hasFilters = Boolean(search || plan || capstoneStatus);
+  const hasFilters = Boolean(search || plan || capstoneStatus || nextWeek);
   const firstResult = data ? (data.page - 1) * data.pageSize + 1 : 0;
 
   return <section className="panel instructor-progress" aria-labelledby="instructor-progress-heading">
@@ -812,6 +900,16 @@ function InstructorStudentProgress({ rosterView, focusRoster }) {
             <option value="mentored">Live Mentorship</option>
           </select>
         </label>
+        <label><span id="instructor-next-week-label">Next unfinished week</span>
+          <select aria-labelledby="instructor-next-week-label" value={nextWeek} onChange={event => {
+            setNextWeek(event.target.value);
+            openPage(1);
+          }}>
+            <option value="">All weeks</option>
+            {curriculum.map(([title], index) =>
+              <option key={title} value={index + 1}>Week {index + 1}</option>)}
+          </select>
+        </label>
         <div className="actions">
           <button className="outline" type="submit">Search students</button>
           {search && <button className="outline" type="button" onClick={() => {
@@ -837,10 +935,37 @@ function InstructorStudentProgress({ rosterView, focusRoster }) {
           </div>
           <div>
             <span>{student.completedWeeks} of {curriculum.length} weeks complete</span>
+            {student.nextIncompleteWeek && <p>
+              <a href={'#lesson/week-' + student.nextIncompleteWeek + '-lab'}
+                onClick={rememberRoster}>
+                Next unfinished week · Week {student.nextIncompleteWeek} lab
+              </a>
+            </p>}
             <p className="mini">{student.completedCapstoneChecks ?? 0} of {taskFlowLabs[8].checks.length} capstone checklist items checked</p>
+            {student.labCheckCounts && <details className="lesson-content">
+              <summary>Weekly labs and projects</summary>
+              <dl className="instructor-lab-counts">
+                {student.labCheckCounts.map((checked, index) => {
+                  const week = index + 1;
+                  const project = student.weeklyProjects?.[index];
+                  return <div key={week}>
+                    <dt>Week {week}</dt>
+                    <dd>
+                      <span>{checked} of {labChecksForWeek(week).length} items checked</span>
+                      {project && <div>
+                        <a href={'#instructor-review/' + project.submissionId} onClick={rememberRoster}>
+                          Review Week {week} project
+                        </a>
+                        {' · '}{capstoneStatusLabels[project.status]}
+                      </div>}
+                    </dd>
+                  </div>;
+                })}
+              </dl>
+            </details>}
             <p className="mini">Capstone · {capstoneStatusLabels[student.capstoneStatus ?? 'none']}</p>
             {student.capstoneSubmissionId && <a href={'#instructor-review/' + student.capstoneSubmissionId}
-              onClick={() => { rosterView.current = { query, search, plan, capstoneStatus, page }; }}>
+              onClick={rememberRoster}>
               Open capstone review
             </a>}
           </div>
@@ -1491,9 +1616,10 @@ function LessonPage({ lessonId, user, checkingAccount, onLogin }) {
   const labWeek = Number(/^week-([1-8])-lab$/.exec(lessonId)?.[1]);
   const isLab = Boolean(labWeek || lessonId === 'taskflow-labs');
   const hasAccess = Boolean(user && (user.plan !== 'free' || (isLab && user.role === 'instructor')));
+  const needsLessons = hasAccess && (!isLab || (labWeek >= 1 && labWeek < 8 && user.role === 'student'));
 
   useEffect(() => {
-    if (!hasAccess || isLab || result) return;
+    if (!needsLessons || result) return;
     let active = true;
     api('/lessons').then(lessons => {
       if (active) setResult({ lessons });
@@ -1501,7 +1627,7 @@ function LessonPage({ lessonId, user, checkingAccount, onLogin }) {
       if (active) setResult({ error: error.message });
     });
     return () => { active = false; };
-  }, [hasAccess, isLab, result]);
+  }, [needsLessons, result]);
 
   const lessons = result?.lessons ?? [];
   const index = lessons.findIndex(lesson => lesson._id === lessonId);
@@ -1513,16 +1639,25 @@ function LessonPage({ lessonId, user, checkingAccount, onLogin }) {
 
   useEffect(() => {
     if (!lesson) return;
+    if (hasAccess && user?.role === 'student') {
+      try {
+        localStorage.setItem(lessonBookmarkKey(user.id, lesson.week), lesson._id);
+      } catch {
+        // Lesson navigation still works if the browser blocks storage.
+      }
+    }
     document.title = lesson.title + ' | Dice Jones Code Academy';
     window.scrollTo(0, 0);
     heading.current?.focus({ preventScroll: true });
     return () => { document.title = 'Dice Jones Code Academy'; };
-  }, [lesson]);
+  }, [lesson, hasAccess, user]);
 
   if (isLab && hasAccess) {
     const instructor = user.role === 'instructor';
-    if (labWeek === 1) return <WeekOneLab instructor={instructor}/>;
-    if (labWeek) return <TaskFlowLab key={labWeek} week={labWeek} instructor={instructor} api={api} studentId={user.id}/>;
+    const nextLesson = !instructor && labWeek < 8 ? lessons.find(item => item.week === labWeek + 1) : null;
+    const nextLessonHref = nextLesson ? lessonLink(nextLesson) : undefined;
+    if (labWeek === 1) return <WeekOneLab instructor={instructor} api={api} studentId={user.id} nextLessonHref={nextLessonHref}/>;
+    if (labWeek) return <TaskFlowLab key={labWeek} week={labWeek} instructor={instructor} api={api} studentId={user.id} nextLessonHref={nextLessonHref}/>;
     return <TaskFlowOverview instructor={instructor}/>;
   }
 
@@ -1551,11 +1686,11 @@ function LessonPage({ lessonId, user, checkingAccount, onLogin }) {
       </article>
       <nav className="lesson-pagination" aria-label="Lesson navigation">
         {previous && <a className="button outline" href={lessonLink(previous)}>← Previous lesson<span>{previous.title}</span></a>}
-        {showLab && <a className="button outline" href={'#lesson/week-' + lesson.week + '-lab'}>
+        {showLab && <a className="button" href={'#lesson/week-' + lesson.week + '-lab'}>
           {lesson.week === 1 ? 'Week 1 lab and rubric' : 'Open Week ' + lesson.week + ' TaskFlow lab'}
         </a>}
-        {next && <a className="button" href={lessonLink(next)}>Next lesson →<span>{next.title}</span></a>}
-        {!next && <a className="button" href={weekLink}>Return to the roadmap</a>}
+        {next && <a className={showLab ? 'button outline' : 'button'} href={lessonLink(next)}>Next lesson →<span>{next.title}</span></a>}
+        {!next && <a className="button outline" href={weekLink}>Return to the roadmap</a>}
       </nav>
     </>}
   </main>;

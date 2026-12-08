@@ -35,6 +35,7 @@ export default function TaskSaveLab() {
   const [caseIndex, setCaseIndex] = useState(0);
   const [choice, setChoice] = useState('');
   const [checked, setChecked] = useState(false);
+  const [retest, setRetest] = useState('ready');
   const example = cases[caseIndex];
   const correct = choice === example.checkpoint;
 
@@ -55,6 +56,7 @@ export default function TaskSaveLab() {
           setCaseIndex(Number(event.target.value));
           setChoice('');
           setChecked(false);
+          setRetest('ready');
         }}>
           {cases.map((item, index) => <option key={item.status} value={index}>{item.status}</option>)}
         </select>
@@ -68,7 +70,7 @@ export default function TaskSaveLab() {
         <legend>Where would you investigate first?</legend>
         {checkpoints.map(checkpoint => <label className="check" key={checkpoint.id}>
           <input type="radio" name={id + '-checkpoint'} value={checkpoint.id} checked={choice === checkpoint.id}
-            onChange={() => { setChoice(checkpoint.id); setChecked(false); }}/>
+            onChange={() => { setChoice(checkpoint.id); setChecked(false); setRetest('ready'); }}/>
           {checkpoint.label}
         </label>)}
       </fieldset>
@@ -79,5 +81,17 @@ export default function TaskSaveLab() {
         </p>}
       </div>
     </form>
+    {checked && correct && <section className="panel" aria-labelledby={id + '-retest'}>
+      <h3 id={id + '-retest'}>Retest the fix</h3>
+      <p>The simulator applies the fix described above. Retry the save, then make a separate request to check that the task can be loaded by its new ID.</p>
+      <div className="actions">
+        <button type="button" onClick={() => setRetest('created')} disabled={retest !== 'ready'}>Retry the save</button>
+        <button className="outline" type="button" onClick={() => setRetest('verified')} disabled={retest !== 'created'}>Reload the task list</button>
+      </div>
+      <div role="status">
+        {retest !== 'ready' && <p><code>POST /api/tasks</code> returned <strong>201 Created</strong> with ID <code>task-retest-1</code>.</p>}
+        {retest === 'verified' && <p><code>GET /api/tasks</code> returned <strong>200 OK</strong> and included <code>task-retest-1</code>. The saved task was found on a separate read.</p>}
+      </div>
+    </section>}
   </section>;
 }

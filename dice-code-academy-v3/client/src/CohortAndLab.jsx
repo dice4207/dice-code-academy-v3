@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { cohortSchedule } from './cohortSchedule.js';
-import { taskFlowLabs } from './taskFlowLabs.js';
+import { taskFlowLabs, weekOneLabChecks } from './taskFlowLabs.js';
 import TaskSaveLab from './TaskSaveLab.jsx';
 import TaskApiPlayground from './TaskApiPlayground.jsx';
 import TaskPersistenceLab from './TaskPersistenceLab.jsx';
@@ -68,7 +68,15 @@ export function CohortSchedulePage() {
   </main>;
 }
 
-export function WeekOneLab({ instructor }) {
+const weekOneInstructions = [
+  <>Create a repository from the template, or fork it if your instructor requests an upstream PR. Clone your copy, open the repository root in VS Code, and run <code>git switch -c week-1-portfolio</code>. Start Live Server from the root and open <code>starter-code/index.html</code>.</>,
+  <>Follow the TODOs in Home, create <code>starter-code/projects.html</code>, and build the Contact form with labeled name, email, and message fields. Keep navigation and landmarks consistent. Use HTML only for this lab.</>,
+  <>Commit Home, Projects, Contact, and documentation separately. Push your feature branch and open a pull request into <code>main</code> in your copy. A template copy has its own Git history.</>,
+  <>Move all three completed HTML files to the repository root and change Home’s image path to <code>./assets/placeholder.png</code>. Retest and commit the move before merging into <code>main</code>. In Settings → Pages, choose Deploy from a branch, <code>main</code>, and <code>/(root)</code>. Test the deployed site and add the live URL to your README and PR description.</>,
+  'Paste its URL in the Week 1 submission form. Mentored cohorts submit by Sunday at 11:59 p.m. in the cohort time zone. Keep the repository and PR accessible to your instructor.',
+];
+
+export function WeekOneLab({ instructor, api, studentId, nextLessonHref }) {
   const heading = usePageHeading('Week 1 portfolio lab');
   return <main className="wrap lesson-page">
     <nav className="lesson-breadcrumb" aria-label="Course navigation"><a href={instructor ? '#account' : '#course-week-1'}>{instructor ? 'Academy dashboard' : 'Back to Week 1'}</a><a href="#cohort-schedule">Cohort schedule</a></nav>
@@ -96,13 +104,11 @@ export function WeekOneLab({ instructor }) {
       </details>
       <ContactFormLab/>
       <h2>Lab exercises</h2>
-      <ol className="lab-exercises">
-        <li><strong>Set up and clone.</strong> Create a repository from the template, or fork it if your instructor requests an upstream PR. Clone your copy, open the repository root in VS Code, and run <code>git switch -c week-1-portfolio</code>. Start Live Server from the root and open <code>starter-code/index.html</code>.</li>
-        <li><strong>Build all three pages.</strong> Follow the TODOs in Home, create <code>starter-code/projects.html</code>, and build the Contact form with labeled name, email, and message fields. Keep navigation and landmarks consistent. Use HTML only for this lab.</li>
-        <li><strong>Make at least four commits.</strong> Commit Home, Projects, Contact, and documentation separately. Push your feature branch and open a pull request into <code>main</code> in your copy. A template copy has its own Git history.</li>
-        <li><strong>Publish on GitHub Pages.</strong> Move all three completed HTML files to the repository root and change Home’s image path to <code>./assets/placeholder.png</code>. Retest and commit the move before merging into <code>main</code>. In Settings → Pages, choose Deploy from a branch, <code>main</code>, and <code>/(root)</code>. Test the deployed site and add the live URL to your README and PR description.</li>
-        <li><strong>Submit the PR.</strong> Paste its URL in the Week 1 submission form. Mentored cohorts submit by Sunday at 11:59 p.m. in the cohort time zone. Keep the repository and PR accessible to your instructor.</li>
-      </ol>
+      {instructor
+        ? <ol className="lab-exercises">{weekOneLabChecks.map((check, index) =>
+          <li key={check}><strong>{check}.</strong> {weekOneInstructions[index]}</li>)}</ol>
+        : <LabChecklist week={1} checks={weekOneLabChecks} studentId={studentId} api={api}
+            instructions={weekOneInstructions}/>}
       <p><a href="https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site" target="_blank" rel="noreferrer">GitHub Pages publishing guide</a></p>
       <h2>Grading rubric</h2>
       <p>Run <code>npm test</code> and check the Autograde Submission result on your pull request. The rubric also covers the published site and your Git workflow.</p>
@@ -114,6 +120,9 @@ export function WeekOneLab({ instructor }) {
           </tr>)}</tbody>
         </table>
       </div>
+      {!instructor && <WeeklyProjectSubmission week={1} api={api}/>}
+      {!instructor && <LabWeekProgress week={1} api={api}/>}
+      {!instructor && <NextWeekLesson week={2} href={nextLessonHref}/>}
     </article>
   </main>;
 }
@@ -146,39 +155,91 @@ export function TaskFlowOverview({ instructor }) {
   </main>;
 }
 
-function CapstoneSubmission({ api }) {
+function NextWeekLesson({ week, href }) {
+  return <nav className="lesson-pagination" aria-label="Continue the course">
+    <a className="button outline" href={href ?? '#course-week-' + week}>Continue to Week {week}</a>
+  </nav>;
+}
+
+function LabWeekProgress({ week, api }) {
+  const [completed, setCompleted] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api('/progress', { signal: controller.signal })
+      .then(progress => {
+        if (!controller.signal.aborted) setCompleted(progress.some(item => item.week === week && item.completed));
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError('Could not load week progress. Reload the lab to try again.');
+      });
+    return () => controller.abort();
+  }, [week, api]);
+
+  async function toggleProgress() {
+    setSaving(true);
+    setError('');
+    try {
+      const saved = await api('/progress/' + week, {
+        method: 'PUT',
+        body: JSON.stringify({ completed: !completed }),
+      });
+      setCompleted(saved.completed);
+    } catch {
+      setError('Could not update week progress. Try again.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <section aria-labelledby="lab-week-progress">
+    <h2 id="lab-week-progress">Week {week} course progress</h2>
+    <p role="status">{saving ? 'Saving week progress…' : error ||
+      (completed === null ? 'Loading week progress…' : completed ? 'Week marked complete.' : 'Week marked incomplete.')}</p>
+    {completed !== null && <button type="button" className="outline" disabled={saving} onClick={toggleProgress}>
+      {completed ? 'Mark Week ' + week + ' incomplete' : 'Mark Week ' + week + ' complete'}
+    </button>}
+  </section>;
+}
+
+function WeeklyProjectSubmission({ week, api }) {
   const [result, setResult] = useState(null);
+  const project = week === 8 ? 'capstone' : 'Week ' + week + ' project';
   useEffect(() => {
     const controller = new AbortController();
     api('/submissions', { signal: controller.signal })
-      .then(submissions => setResult({ submission: submissions.find(item => item.week === 8) }))
+      .then(submissions => {
+        if (!controller.signal.aborted) setResult({ submission: submissions.find(item => item.week === week) });
+      })
       .catch(() => {
         if (!controller.signal.aborted) setResult({ error: true });
       });
     return () => controller.abort();
-  }, [api]);
+  }, [api, week]);
 
-  if (!result) return <p role="status">Checking your capstone submission…</p>;
+  if (!result) return <p role="status">Checking your {project} submission…</p>;
   const { submission, error } = result;
   if (submission?.status === 'submitted') return <>
-    <p>Your latest capstone submission is awaiting instructor review.</p>
-    <a className="button outline" href={'#submission-' + submission._id}>View capstone submission</a>
+    <p>Your latest {project} submission is awaiting instructor review.</p>
+    <a className="button outline" href={'#submission-' + submission._id}>View {project} submission</a>
   </>;
   return <>
     {error && <p role="status">Could not check your submission status.</p>}
-    {submission?.status === 'reviewed' && <p>Your latest capstone feedback is ready.</p>}
+    {submission?.status === 'reviewed' && <p>Your latest {project} feedback is ready.</p>}
     <div className="actions">
-      {submission?.status === 'reviewed' && <a className="button outline" href={'#submission-' + submission._id}>Read capstone feedback</a>}
-      <a className="button" href="#submit-capstone">
-        {submission?.status === 'reviewed' ? 'Open capstone revision form' : 'Open capstone submission form'}
+      {submission?.status === 'reviewed' && <a className="button outline" href={'#submission-' + submission._id}>Read {project} feedback</a>}
+      <a className="button" href={week === 8 ? '#submit-capstone' : '#submit-week-' + week}>
+        Open {project} {submission?.status === 'reviewed' ? 'revision' : 'submission'} form
       </a>
     </div>
   </>;
 }
 
-function CapstoneChecklist({ checks, studentId, api }) {
-  const storageKey = 'dice-code-academy:capstone-checklist:' + studentId;
-  const path = '/progress/week-8/checklist';
+function LabChecklist({ week, checks, studentId, api, instructions }) {
+  const storageKey = week === 8 ? 'dice-code-academy:capstone-checklist:' + studentId : null;
+  const path = '/progress/week-' + week + '/checklist';
   const [completed, setCompleted] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -189,7 +250,7 @@ function CapstoneChecklist({ checks, studentId, api }) {
     async function load() {
       let legacy = [];
       try {
-        const saved = JSON.parse(localStorage.getItem(storageKey) ?? '[]');
+        const saved = storageKey ? JSON.parse(localStorage.getItem(storageKey) ?? '[]') : [];
         if (Array.isArray(saved)) legacy = checks.filter(check => saved.includes(check));
       } catch { /* Account progress remains available without browser storage. */ }
       const result = await api(path, legacy.length ? {
@@ -230,13 +291,14 @@ function CapstoneChecklist({ checks, studentId, api }) {
 
   return <div>
     <p role="status">{completed.length} of {checks.length} items checked</p>
-    <ol className="lab-exercises capstone-checklist">
-      {checks.map(check => <li key={check}>
+    <ol className="lab-exercises lab-checklist">
+      {checks.map((check, index) => <li key={check}>
         <label className="check">
           <input type="checkbox" checked={completed.includes(check)} disabled={saving}
             onChange={event => toggle(check, event.target.checked)} />
           <span>{check}</span>
         </label>
+        {instructions && <p>{instructions[index]}</p>}
       </li>)}
     </ol>
     <p className="mini">Checklist progress saves to your Academy account.</p>
@@ -244,7 +306,7 @@ function CapstoneChecklist({ checks, studentId, api }) {
   </div>;
 }
 
-export function TaskFlowLab({ week, instructor, api, studentId }) {
+export function TaskFlowLab({ week, instructor, api, studentId, nextLessonHref }) {
   const lab = taskFlowLabs[week];
   const heading = usePageHeading(lab.title);
   const repo = 'https://github.com/dice4207/' + lab.name;
@@ -272,8 +334,8 @@ export function TaskFlowLab({ week, instructor, api, studentId }) {
         </div>
       </details>
       <h2>Lab checklist</h2>
-      {week === 8 && !instructor
-        ? <CapstoneChecklist key={studentId} checks={lab.checks} studentId={studentId} api={api}/>
+      {!instructor
+        ? <LabChecklist key={studentId} week={week} checks={lab.checks} studentId={studentId} api={api}/>
         : <ol className="lab-exercises">{lab.checks.map(check => <li key={check}>{check}</li>)}</ol>}
       <p>Run <code>npm test</code>, then open a pull request into <code>main</code>. Complete the submission template and check the Autograde Submission result. Include your deployed URL when the lab calls for one.</p>
       {week === 2 && <ResponsiveGridLab/>}
@@ -283,14 +345,17 @@ export function TaskFlowLab({ week, instructor, api, studentId }) {
       {week === 6 && <TaskApiPlayground/>}
       {week === 7 && <TaskPersistenceLab/>}
       {week === 8 && <TaskSaveLab/>}
+      {week !== 8 && !instructor && <WeeklyProjectSubmission week={week} api={api}/>}
       {week === 8 && <section aria-labelledby="capstone-resources">
         <h2 id="capstone-resources">Capstone resources</h2>
         <ul className="lesson-resources">
           <li><a href="/course-progress-worksheet.html" target="_blank" rel="noreferrer">Open or print the progress worksheet</a></li>
           <li><a href="/api/lessons/week-8/starter" download>Download the MERN task tracker starter</a> (supplemental example)</li>
         </ul>
-        {!instructor && <CapstoneSubmission api={api}/>}
+        {!instructor && <WeeklyProjectSubmission week={week} api={api}/>}
       </section>}
+      {!instructor && <LabWeekProgress week={week} api={api}/>}
+      {week < 8 && !instructor && <NextWeekLesson week={week + 1} href={nextLessonHref}/>}
     </article>
   </main>;
 }

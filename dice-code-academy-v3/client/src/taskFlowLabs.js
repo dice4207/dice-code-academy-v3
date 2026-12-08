@@ -1,3 +1,15 @@
+export const weekOneLabChecks = [
+  'Set up and clone',
+  'Build all three pages',
+  'Make at least four commits',
+  'Publish on GitHub Pages',
+  'Submit the PR',
+];
+
+export function labChecksForWeek(week) {
+  return week === 1 ? weekOneLabChecks : taskFlowLabs[week].checks;
+}
+
 export const taskFlowLabs = {
   "2": {
     "week": 2,

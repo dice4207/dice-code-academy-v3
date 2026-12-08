@@ -199,7 +199,9 @@ try {
   const free = await register('Free', { width: 390, height: 844 });
   const downloadPath = '/api/lessons/week-8/starter';
   const checklistPath = '/api/progress/week-8/checklist';
+  const weekSevenChecklistPath = '/api/progress/week-7/checklist';
   assert.equal((await free.request.get(url + checklistPath)).status(), 403);
+  assert.equal((await free.request.get(url + weekSevenChecklistPath)).status(), 403);
   assert.equal((await fetch(url + downloadPath, { headers: { Connection: 'close' }, signal: AbortSignal.timeout(10000) })).status, 401);
   assert.equal((await student.request.get(url + downloadPath)).status(), 403);
   const users = mongoose.connection.collection('academyusers');
@@ -338,10 +340,25 @@ try {
 
   console.log('Instructor lesson editing and student visibility passed.');
 
+  const secondLesson = student.locator('#course-week-1 .roadmap-lessons a').nth(1);
+  const secondLessonHref = await secondLesson.getAttribute('href');
+  await secondLesson.click();
+  await student.getByRole('link', { name: 'Back to Week 1', exact: true }).click();
+  await student.reload();
+  const resumeLesson = student.getByRole('link', { name: /^Resume lesson:/ });
+  assert.equal(await resumeLesson.getAttribute('href'), secondLessonHref);
+  await resumeLesson.click();
+  await student.waitForURL(url + '/' + secondLessonHref);
+  await student.getByRole('link', { name: 'Back to Week 1', exact: true }).click();
+
   for (let week = 1; week <= 7; week++) {
     assert((await mutate(student, 'PUT', '/api/progress/' + week, { completed: true })).ok());
   }
-  await student.goto(url + '/#lesson/week-1-lab');
+  await student.locator('#course-week-1 .roadmap-lessons a').last().click();
+  const lessonNavigation = student.getByRole('navigation', { name: 'Lesson navigation' });
+  const nextWeekLesson = await lessonNavigation.getByRole('link', { name: /^Next lesson/ }).getAttribute('href');
+  await lessonNavigation.getByRole('link', { name: 'Week 1 lab and rubric' }).click();
+  await student.waitForURL('**/#lesson/week-1-lab');
   const contactLab = student.getByRole('region', { name: 'Fix the contact form' });
   const checkContact = contactLab.getByRole('button', { name: 'Check with sample' });
   const contactStatus = contactLab.getByRole('status');
@@ -361,6 +378,30 @@ try {
   assert.equal(await contactStatus.textContent(), '');
   console.log('Week 1 contact form lab passed label focus, email validation, and feedback checks.');
 
+  const weekOneProgress = student.getByRole('region', { name: 'Week 1 course progress' });
+  const firstPortfolioStep = student.getByRole('checkbox', { name: 'Set up and clone', exact: true });
+  await firstPortfolioStep.click();
+  await student.getByText('1 of 5 items checked', { exact: true }).waitFor();
+  await weekOneProgress.getByRole('button', { name: 'Mark Week 1 incomplete' }).click();
+  await weekOneProgress.getByText('Week marked incomplete.', { exact: true }).waitFor();
+  await student.reload();
+  await student.getByText('1 of 5 items checked', { exact: true }).waitFor();
+  assert(await firstPortfolioStep.isChecked());
+  await weekOneProgress.getByRole('button', { name: 'Mark Week 1 complete' }).click();
+  await weekOneProgress.getByText('Week marked complete.', { exact: true }).waitFor();
+  await student.getByRole('link', { name: 'Back to Week 1', exact: true }).click();
+  const weekOneComplete = student.locator('#course-week-1').getByRole('button', { name: 'Week 1 complete', exact: true });
+  await weekOneComplete.waitFor();
+  assert.equal(await weekOneComplete.getAttribute('aria-pressed'), 'true');
+  const portfolioMeter = student.locator('#course-week-1').getByRole('progressbar', { name: '1 of 5 lab checklist items checked' });
+  assert.equal(await portfolioMeter.getAttribute('value'), '1');
+  await student.locator('#course-week-1').getByRole('link', { name: 'Week 1 portfolio lab and rubric' }).click();
+
+  const continueWeek = student.getByRole('navigation', { name: 'Continue the course' })
+    .getByRole('link', { name: 'Continue to Week 2' });
+  await student.locator('a[href="' + nextWeekLesson + '"]').and(continueWeek).click();
+  await student.waitForURL(url + '/' + nextWeekLesson);
+  await student.waitForFunction(() => document.activeElement?.tagName === 'H1');
   await student.goto(url + '/#lesson/week-2-lab');
   const gridLab = student.getByRole('region', { name: 'Find the grid breakpoint', exact: true });
   const previewWidth = gridLab.getByRole('combobox', { name: 'Preview width', exact: true });
@@ -520,6 +561,16 @@ try {
   console.log('Week 6 API playground passed its request, validation, and reset checks.');
 
   await student.goto(url + '/#lesson/week-7-lab');
+  const weekSevenCheck = student.locator('.lab-checklist').getByRole('checkbox').first();
+  await weekSevenCheck.click();
+  const weekSevenCount = `1 of ${taskFlowLabs[7].checks.length} items checked`;
+  await student.getByText(weekSevenCount, { exact: true }).waitFor();
+  assert(!(await mutate(student, 'PATCH', weekSevenChecklistPath, {
+    action: 'toggle', check: taskFlowLabs[8].checks[0], checked: true,
+  })).ok(), 'The Week 7 checklist accepted a Week 8 item');
+  await student.reload();
+  await student.getByText(weekSevenCount, { exact: true }).waitFor();
+  assert(await weekSevenCheck.isChecked());
   const persistence = student.getByRole('region', { name: 'Which tasks survive a restart?', exact: true });
   const memoryStore = persistence.getByRole('region', { name: 'In-memory API', exact: true });
   const mongoStore = persistence.getByRole('region', { name: 'MongoDB-backed API', exact: true });
@@ -555,9 +606,50 @@ try {
   assert(await restartServers.isDisabled());
   console.log('Week 7 persistence lab passed validation, restart predictions, and reset.');
 
+  await student.setViewportSize({ width: 320, height: 640 });
+  await student.getByRole('link', { name: 'Open Week 7 project submission form', exact: true }).click();
+  await student.waitForURL('**/#submit-week-7');
+  await student.waitForFunction(() => document.activeElement?.id === 'project-url');
+  const narrowForm = student.locator('.project-form');
+  assert.equal(await narrowForm.getByLabel('Week', { exact: true }).inputValue(), '7');
+  const narrowLayout = await narrowForm.evaluate(form => {
+    const input = form.querySelector('#project-url');
+    const field = input.getBoundingClientRect();
+    const bounds = form.getBoundingClientRect();
+    return {
+      formFits: bounds.left >= 0 && bounds.right <= window.innerWidth,
+      inputFits: field.left >= 0 && field.right <= window.innerWidth,
+      inputIsUnobstructed: document.elementFromPoint(field.x + field.width / 2, field.y + field.height / 2) === input,
+    };
+  });
+  assert.deepEqual(narrowLayout, { formFits: true, inputFits: true, inputIsUnobstructed: true });
+  await student.setViewportSize({ width: 390, height: 844 });
+  await student.goto(url + '/#lesson/week-1-lab');
+  await student.getByRole('link', { name: 'Open Week 1 project submission form', exact: true }).click();
+  await student.waitForURL('**/#submit-week-1');
+  await student.waitForFunction(() => document.activeElement?.id === 'project-url');
+  assert.equal(await student.locator('.project-form').getByLabel('Week', { exact: true }).inputValue(), '1');
+
   await student.goto(url);
+  const projectProgress = student.getByRole('region', { name: 'Weekly project progress' });
+  await projectProgress.getByText(/^0 of 8 weeks submitted/).waitFor();
+  const certificateRequirements = projectProgress.locator('details');
+  await certificateRequirements.getByText('Certificate requirements', { exact: true }).click();
+  const capstoneRequirement = certificateRequirements.getByRole('listitem').filter({
+    has: student.getByRole('link', { name: 'Week 8', exact: true }),
+  });
+  assert.match(await capstoneRequirement.textContent(), /Project needed/);
+  assert.equal(await capstoneRequirement.getByRole('link').getAttribute('href'), '#lesson/week-8-lab');
+  await projectProgress.getByRole('button', { name: 'Submit Week 1 project' }).click();
+  assert.equal(await student.locator('.project-form').getByLabel('Week', { exact: true }).inputValue(), '1');
   await student.getByRole('link', { name: 'Open Week 8', exact: true }).click();
   const weekEight = student.locator('#course-week-8');
+  const weekSeven = student.locator('#course-week-7');
+  const weekSevenMeter = weekSeven.getByRole('progressbar', { name: `1 of ${taskFlowLabs[7].checks.length} lab checklist items checked` });
+  assert.equal(await weekSevenMeter.getAttribute('value'), '1');
+  assert.equal(await weekSeven.getByRole('link', { name: 'Resume Week 7 TaskFlow lab' }).getAttribute('href'), '#lesson/week-7-lab');
+  const weekSix = student.locator('#course-week-6');
+  assert.equal(await weekSix.getByRole('progressbar').getAttribute('value'), '0');
   const checklistTotal = taskFlowLabs[8].checks.length;
   await weekEight.getByText(`0 of ${checklistTotal} capstone checklist items checked`, { exact: true }).waitFor();
   assert.equal(await weekEight.getByRole('link', { name: 'Download the MERN task tracker starter', exact: true }).getAttribute('href'), downloadPath);
@@ -567,7 +659,7 @@ try {
     key: checklistKey, check: taskFlowLabs[8].checks[0],
   });
   await weekEight.getByRole('link', { name: 'Open Week 8 TaskFlow lab', exact: true }).click();
-  const checklist = student.locator('.capstone-checklist');
+  const checklist = student.locator('.lab-checklist');
   await checklist.waitFor();
   const checklistItems = checklist.getByRole('checkbox');
   const itemCount = await checklistItems.count();
@@ -587,9 +679,12 @@ try {
   });
   await otherDevice.goto(url + '/#lesson/week-8-lab');
   await otherDevice.getByText(`1 of ${itemCount} items checked`, { exact: true }).waitFor();
-  const otherItems = otherDevice.locator('.capstone-checklist').getByRole('checkbox');
+  const otherItems = otherDevice.locator('.lab-checklist').getByRole('checkbox');
   assert.equal(await otherItems.nth(0).isChecked(), false);
   assert(await otherItems.nth(1).isChecked());
+  await otherDevice.goto(url + '/#lesson/week-7-lab');
+  await otherDevice.getByText(weekSevenCount, { exact: true }).waitFor();
+  assert(await otherItems.first().isChecked());
   await otherDevice.close();
   const resources = student.getByRole('region', { name: 'Capstone resources', exact: true });
   const traceLab = student.getByRole('region', { name: 'Trace a task save', exact: true });
@@ -630,6 +725,13 @@ try {
   assert.equal(await form.getByLabel('Week', { exact: true }).inputValue(), '8');
   const roadmapMeter = weekEight.getByRole('progressbar', { name: `1 of ${checklistTotal} capstone checklist items checked` });
   assert.equal(await roadmapMeter.getAttribute('value'), '1');
+  const continueCourse = student.getByRole('region', { name: 'Continue your course' });
+  await continueCourse.getByText(`1 of ${checklistTotal} lab checklist items checked`, { exact: true }).waitFor();
+  await continueCourse.getByRole('link', { name: 'Resume Week 8 lab', exact: true }).click();
+  await student.waitForURL('**/#lesson/week-8-lab');
+  assert(await checklistItems.nth(1).isChecked());
+  await resources.getByRole('link', { name: 'Open capstone submission form', exact: true }).click();
+  await student.waitForFunction(() => document.activeElement?.id === 'project-url');
   await student.getByRole('button', { name: 'Week 8 mark complete' }).click();
   const finish = student.getByRole('region', { name: 'All eight weeks complete' });
   await finish.waitFor();
@@ -639,6 +741,20 @@ try {
   await form.getByLabel('Notes').fill('First submission');
   await form.getByRole('button', { name: 'Submit project' }).click();
   await finish.getByRole('link', { name: 'View capstone submission' }).waitFor();
+  const receipt = form.getByRole('status').filter({ hasText: 'Week 8 project submitted for instructor review.' });
+  const receiptLink = receipt.getByRole('link', { name: 'View what you submitted' });
+  const submittedHash = await receiptLink.getAttribute('href');
+  if (!(await certificateRequirements.evaluate(details => details.open))) {
+    await certificateRequirements.getByText('Certificate requirements', { exact: true }).click();
+  }
+  await capstoneRequirement.getByText(/Awaiting review/).waitFor();
+  assert.equal(await capstoneRequirement.getByRole('link').getAttribute('href'), submittedHash);
+  await receiptLink.click();
+  await student.waitForFunction(id => document.activeElement?.id === id, submittedHash.slice(1));
+  const submittedProject = student.locator(submittedHash);
+  await submittedProject.getByText(/First submission/).waitFor();
+  assert.equal(await submittedProject.getByRole('link', { name: 'View submission', exact: true }).getAttribute('href'), 'https://example.test/capstone');
+  await projectProgress.getByText(/1 of 8 weeks submitted.*1 awaiting review.*0 reviewed/).waitFor();
   await student.goto(url + '/#lesson/week-8-lab');
   await resources.getByText('Your latest capstone submission is awaiting instructor review.').waitFor();
   assert.equal(await resources.getByRole('link', { name: 'Open capstone submission form' }).count(), 0);
@@ -664,10 +780,32 @@ try {
   await studentProgress.getByText(`1 of ${checklistTotal} capstone checklist items checked`, { exact: true }).waitFor();
   const mentoredProgress = progress.getByRole('listitem').filter({ hasText: 'mentored@example.test' });
   await mentoredProgress.getByText('0 of 8 weeks complete').waitFor();
+  const nextUnfinishedLab = row => row.getByRole('link', { name: /^Next unfinished week/ });
+  assert.equal(await nextUnfinishedLab(studentProgress).count(), 0);
+  assert.equal(await nextUnfinishedLab(mentoredProgress).getAttribute('href'), '#lesson/week-1-lab');
   await mentoredProgress.getByText(`0 of ${checklistTotal} capstone checklist items checked`, { exact: true }).waitFor();
+  const rosterChecklist = studentProgress.locator('.instructor-lab-counts');
+  await studentProgress.getByText('Weekly labs and projects', { exact: true }).click();
+  await rosterChecklist.getByText('1 of 5 items checked', { exact: true }).first().waitFor();
+  const rosterChecks = await rosterChecklist.locator('dd').allTextContents();
+  assert.equal(rosterChecks.length, 8);
+  assert.equal(rosterChecks[0], '1 of 5 items checked');
+  assert.equal(rosterChecks[5], `0 of ${taskFlowLabs[6].checks.length} items checked`);
+  assert.equal(rosterChecks[6], weekSevenCount);
+  assert.equal(await rosterChecklist.getByRole('link', { name: 'Review Week 8 project' }).getAttribute('href'),
+    await studentProgress.getByRole('link', { name: 'Open capstone review' }).getAttribute('href'));
+  await mentoredProgress.getByText('Weekly labs and projects', { exact: true }).click();
+  assert.equal(await mentoredProgress.locator('.instructor-lab-counts dd').first().textContent(), '0 of 5 items checked');
   assert.equal(await progress.getByRole('listitem').count(), 2);
   await studentProgress.getByText('Capstone · Awaiting review', { exact: true }).waitFor();
   await mentoredProgress.getByText('Capstone · Not submitted', { exact: true }).waitFor();
+  const nextWeekFilter = progress.getByLabel('Next unfinished week', { exact: true });
+  await nextWeekFilter.selectOption('1');
+  await progress.getByText('Showing 1 of 1 matching student.', { exact: true }).waitFor();
+  await mentoredProgress.waitFor();
+  assert.equal(await studentProgress.count(), 0);
+  await nextWeekFilter.selectOption('');
+  await studentProgress.waitFor();
   const capstoneFilter = progress.getByLabel('Capstone status', { exact: true });
   await capstoneFilter.selectOption('submitted');
   assert.equal(await mentoredProgress.count(), 0);
@@ -677,8 +815,16 @@ try {
   })).ok());
   await progress.getByRole('button', { name: 'Refresh progress' }).click();
   await studentProgress.getByText('7 of 8 weeks complete').waitFor();
+  assert.equal(await nextUnfinishedLab(studentProgress).getAttribute('href'), '#lesson/week-8-lab');
   await studentProgress.getByText(`2 of ${checklistTotal} capstone checklist items checked`, { exact: true }).waitFor();
+  await nextWeekFilter.selectOption('8');
+  await studentProgress.waitFor();
+  assert.equal(await mentoredProgress.count(), 0);
   assert((await mutate(student, 'PUT', '/api/progress/8', { completed: true })).ok());
+  await progress.getByRole('button', { name: 'Refresh progress' }).click();
+  await progress.getByText('No enrolled students match these filters.').waitFor();
+  await nextWeekFilter.selectOption('');
+  await studentProgress.waitFor();
   await instructor.getByLabel('Review week').selectOption('8');
   await instructor.getByLabel('Review status').selectOption('submitted');
   await instructor.getByRole('article').filter({ hasText: 'First submission' }).waitFor();
@@ -751,6 +897,9 @@ try {
   const actualFeedback = student.locator(submissionHash).locator('.project-feedback')
     .filter({ hasText: 'Instructor feedback' });
   assert.equal(await actualFeedback.textContent(), expectedStudentFeedback);
+  await certificateRequirements.getByText('Certificate requirements', { exact: true }).click();
+  assert.match(await capstoneRequirement.textContent(), /· Reviewed$/);
+  assert.equal(await capstoneRequirement.getByRole('link').getAttribute('href'), submittedHash);
   await student.getByRole('button', { name: 'Start revision' }).click();
   await form.getByText('Review previous feedback', { exact: true }).click();
   await form.getByText('Add keyboard testing.', { exact: false }).waitFor();
@@ -770,7 +919,8 @@ try {
   await projectWeek.selectOption('8');
   assert.equal(await revisionUrl.inputValue(), 'https://example.test/revised');
   assert.equal(await form.getByLabel('Notes').inputValue(), 'Added keyboard testing');
-  await student.goto(url + '/#lesson/week-8-lab');
+  await form.getByRole('link', { name: 'View the Week 8 lab', exact: true }).click();
+  await student.waitForURL('**/#lesson/week-8-lab');
   await resources.getByRole('link', { name: 'Open capstone revision form' }).click();
   await form.getByText('Draft saved in this tab.', { exact: true }).waitFor();
   await student.reload();
@@ -779,9 +929,18 @@ try {
   assert.equal(await form.getByLabel('Notes').inputValue(), 'Added keyboard testing');
   await form.getByRole('button', { name: 'Send revision' }).click();
   await finish.getByRole('link', { name: 'View capstone submission' }).waitFor();
+  const revisedHash = await receiptLink.getAttribute('href');
+  assert.notEqual(revisedHash, submittedHash);
+  assert.equal(revisedHash, await finish.getByRole('link', { name: 'View capstone submission' }).getAttribute('href'));
+  await certificateRequirements.getByText('Certificate requirements', { exact: true }).click();
+  await capstoneRequirement.getByText(/Awaiting review/).waitFor();
+  assert.equal(await capstoneRequirement.getByRole('link').getAttribute('href'), revisedHash);
   assert.equal(await revisionUrl.inputValue(), '');
   assert.equal(await form.getByLabel('Notes').inputValue(), '');
-  await projectWeek.selectOption('7');
+  assert.equal(await projectProgress.getByRole('button', { name: 'Resume Week 8 draft' }).count(), 0);
+  await projectProgress.getByRole('button', { name: 'Resume Week 7 draft' }).click();
+  await student.waitForFunction(() => document.activeElement?.id === 'project-url');
+  assert.equal(await projectWeek.inputValue(), '7');
   assert.equal(await form.getByLabel('Notes').inputValue(), 'Keep this Week 7 draft');
   const revisionLink = finish.getByRole('link', { name: 'View capstone submission' });
   const revision = student.locator(await revisionLink.getAttribute('href'));
@@ -794,6 +953,13 @@ try {
     status: 'reviewed',
     createdAt: new Date('2020-01-01T12:00:00Z'),
   });
+  await student.reload();
+  const recentFeedback = student.getByRole('region', { name: 'Recent instructor feedback' });
+  const capstoneFeedback = recentFeedback.getByRole('link', { name: /^Week 8/ });
+  await capstoneFeedback.waitFor();
+  assert.equal(await capstoneFeedback.count(), 1);
+  assert.equal(await capstoneFeedback.getAttribute('href'), submittedHash);
+  assert.equal(await recentFeedback.getByRole('link', { name: 'Newer submission awaiting review' }).getAttribute('href'), revisedHash);
   await revision.getByRole('button', { name: 'Show previous submission' }).click();
   const previousVersion = revision.getByRole('region', { name: 'Previous submission', exact: true });
   const currentVersion = revision.getByRole('region', { name: 'Current submission', exact: true });
@@ -1289,6 +1455,17 @@ try {
   await attempts.getByText('Recent grading attempts', { exact: true }).click();
   assert.equal(await attempts.getByRole('listitem').count(), 2);
   console.log('Automatic grading updates, manual refresh, and roadmap results passed with simulated GitHub results.');
+
+  await rosterSearch.fill('student@example.test');
+  await progress.getByRole('button', { name: 'Search students' }).click();
+  await studentProgress.getByText('Weekly labs and projects', { exact: true }).click();
+  const weekSevenReview = studentProgress.getByRole('link', { name: 'Review Week 7 project', exact: true });
+  const latestWeekSevenId = (await gradedRow.getAttribute('id')).replace(/^submission-/, '');
+  assert.equal(await weekSevenReview.getAttribute('href'), '#instructor-review/' + latestWeekSevenId);
+  await weekSevenReview.click();
+  await instructor.locator('article a[href="https://github.com/example/taskflow/pull/1"]').waitFor();
+  await instructor.getByRole('link', { name: 'Back to student progress' }).click();
+  assert.equal(await rosterSearch.inputValue(), 'student@example.test');
 
   const projects = mongoose.connection.collection('academysubmissions');
   const older = new Date('2025-01-01T00:00:00Z');
