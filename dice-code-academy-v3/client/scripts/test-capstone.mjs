@@ -81,6 +81,7 @@ try {
       SENDGRID_API_KEY: '',
       STRIPE_SECRET_KEY: '',
       STRIPE_WEBHOOK_SECRET: 'whsec_academy_capstone_test_secret',
+      ACADEMY_PUBLIC_ENROLLMENT_ENABLED: 'false',
     },
   });
   let ready = false;
@@ -208,7 +209,15 @@ try {
   const payments = mongoose.connection.collection('academypayments');
   const paymentCountBeforeUnconfiguredCheckout = await payments.countDocuments();
   const unavailableCheckout = await mutate(student, 'POST', '/api/payments/checkout', { plan: 'self' });
-  assert.equal(unavailableCheckout.status(), 503);
+  assert.equal(unavailableCheckout.status(), 403);
+  assert.deepEqual(await (await student.request.get(url + '/api/enrollment-status')).json(),
+    { open: false, checkoutAvailable: false });
+  assert.equal((await mutate(student, 'POST', '/api/cohort-applications', {})).status(), 403);
+  await free.goto(url + '/#enroll');
+  await free.getByRole('heading', { name: 'Public enrollment is closed' }).waitFor();
+  await free.goto(url + '/#pricing');
+  await free.locator('#pricing').getByText(/Public enrollment is closed/).waitFor();
+  assert.equal(await free.locator('#pricing').getByRole('button', { name: /^Enroll/ }).count(), 0);
   assert.deepEqual(await unavailableCheckout.json(), { error: 'Payments are not configured yet' });
   assert.equal(await payments.countDocuments(), paymentCountBeforeUnconfiguredCheckout, 'Unconfigured checkout must not create a pending payment');
   assert.equal((await users.updateOne({ email: 'instructor@example.test' }, { $set: { role: 'instructor' } })).modifiedCount, 1);

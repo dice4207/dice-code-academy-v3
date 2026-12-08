@@ -151,7 +151,7 @@ function SetupChecklist() {
   </div>;
 }
 
-export default function CourseMenu() {
+export default function CourseMenu({ enrollmentOpen = false }) {
   const [completedPractice, setCompletedPractice] = useState(() =>
     practiceLabs.filter(({ id }) => isStarterLessonComplete(id)).map(({ id }) => id)
   );
@@ -241,14 +241,14 @@ export default function CourseMenu() {
     </section>
     <section className="section" id="curriculum" aria-labelledby="course-roadmap-title">
       <h2 id="course-roadmap-title">8-week roadmap</h2>
-      <p>Try a free exercise each week without an account. Enroll for the full lessons, guided TaskFlow project labs, and a dashboard to track submissions.</p>
+      <p>Try a free exercise each week without an account.{enrollmentOpen && ' Enrollment includes full lessons, guided TaskFlow project labs, and a dashboard to track submissions.'}</p>
       <div id="practice-progress" className="course-anchor" tabIndex={-1} data-practice-anchor>
         <p className="mini" role="status">{completedPractice.length} of {practiceLabs.length} Week 4–8 exercises marked complete.</p>
         {nextPractice ? <a className="button outline" href={'#' + nextPractice.id}>
           {completedPractice.length ? 'Resume' : 'Start'} practice at Week {nextPracticeIndex + 4}
         </a> : <div className="panel">
           <h3>You finished all five free practice exercises!</h3>
-          <p>Self-Paced gives you the full lessons and project labs to build TaskFlow with React, Express, and MongoDB. Mentorship adds live workshops, office hours, and instructor project feedback.</p>
+          {enrollmentOpen && <p>Self-Paced gives you the full lessons and project labs to build TaskFlow with React, Express, and MongoDB. Mentorship adds live workshops, office hours, and instructor project feedback.</p>}
           <details className="lesson-content">
             <summary>Preview the TaskFlow capstone</summary>
             <figure className="taskflow-preview">
@@ -261,7 +261,7 @@ export default function CourseMenu() {
               <li>Add sign-in, test task saving, and deploy the app for your portfolio.</li>
             </ul>
           </details>
-          <a className="button" href="#pricing">Compare enrollment options</a>
+          <a className="button" href="#pricing">{enrollmentOpen ? 'Compare enrollment options' : 'View enrollment status'}</a>
         </div>}
         <ol aria-label="Free practice checklist" start={4}>
           {practiceLabs.map(({ id, title }, index) => <li key={id}>

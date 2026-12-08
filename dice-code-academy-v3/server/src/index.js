@@ -30,6 +30,9 @@ await CohortApplication.init();
 const gradingCooldown = mongoose.connection.collection('academyratelimits');
 const checkProject = createProjectChecker({ cooldown: gradingCooldown });
 const stripe=process.env.STRIPE_SECRET_KEY?new Stripe(process.env.STRIPE_SECRET_KEY):null;
+const publicEnrollmentOpen = process.env.ACADEMY_PUBLIC_ENROLLMENT_ENABLED === 'true';
+const checkoutAvailable = Boolean(publicEnrollmentOpen && stripe && process.env.STRIPE_WEBHOOK_SECRET &&
+  process.env.STRIPE_PRICE_SELF && process.env.STRIPE_PRICE_MENTORED);
 const origin=process.env.PUBLIC_URL||'http://localhost:5173';
 const sendAccountEmail = accountMailer(origin);
 // Stripe needs the unmodified raw request body to verify its signature.
@@ -111,7 +114,7 @@ app.post('/api/payments/webhook',express.raw({type:'application/json'}),async(re
       }
     }
     res.json({received:true});
-  }catch(e){console.error('Webhook processing failed',e);res.sendStatus(500)}
+  }catch(e){console.error('Webhook processing failed',{error:e.name});res.sendStatus(500)}
 });
 app.use(express.json({limit:'32kb'}));app.use('/api/auth',rateLimit({windowMs:15*60*1000,limit:30,standardHeaders:'draft-7',legacyHeaders:false,skip:req=>['GET','HEAD','OPTIONS'].includes(req.method)}));
 const wrap=f=>(req,res,next)=>Promise.resolve(f(req,res,next)).catch(next);const safeUser=u=>({id:String(u._id),name:u.name,email:u.email,role:u.role,plan:u.plan,emailVerifiedAt:u.emailVerifiedAt??null,signInAlerts:Boolean(u.signInAlerts),previousSignInAt:u.previousSignInAt??null,recentSignIns:u.recentSignIns??[u.lastSignInAt,u.previousSignInAt].filter(Boolean),passwordChangedAt:u.passwordChangedAt??null,otherSessionsRevokedAt:u.otherSessionsRevokedAt??null});
@@ -183,6 +186,7 @@ const applicationRateLimit = rateLimit({
   message: { error: 'Too many application attempts. Try again in a few minutes.' },
 });
 app.post('/api/cohort-applications', applicationRateLimit, wrap(async (req, res) => {
+  if (!publicEnrollmentOpen) return res.status(403).json({ error: 'Public enrollment is currently closed.' });
   const values = applicationInput.safeParse(req.body);
   if (!values.success) {
     return res.status(400).json({ error: 'Check your email, GitHub username, time zone, and learning goal.' });
@@ -922,7 +926,14 @@ app.get('/api/instructor/cohorts', auth, instructor, wrap(async (req, res) => {
   res.set('Cache-Control', 'no-store');
   res.json(await Cohort.find().sort({ startDate: 1, _id: 1 }).select('name startDate capacity filled meetingUrl').lean());
 }));
-app.post('/api/instructor/cohorts',auth,instructor,wrap(async(req,res)=>{const d=parse(z.object({name:z.string().min(3).max(100),startDate:z.coerce.date(),meetingUrl:z.union([z.literal(''),z.string().url()]).default(''),timezone:z.string().max(80).default('America/Chicago')}),req.body);res.status(201).json(await Cohort.create({...d,capacity:10,sessionDays:liveSessions.map(session => session.day),sessions:liveSessions}))}));
+app.post('/api/instructor/cohorts',auth,instructor,wrap(async(req,res)=>{const d=parse(z.object({name:z.string().min(3).max(100),startDate:z.coerce.date(),meetingUrl:z.union([z.literal(''),z.string().trim().max(2048).url().refine(value=>{
+  try {
+    const url=new URL(value);
+    return url.protocol==='https:'&&!url.username&&!url.password;
+  } catch {
+    return false;
+  }
+},'Use an HTTPS meeting link without login credentials.')]).default(''),timezone:z.string().max(80).default('America/Chicago')}),req.body);res.status(201).json(await Cohort.create({...d,capacity:10,sessionDays:liveSessions.map(session => session.day),sessions:liveSessions}))}));
 app.patch('/api/instructor/submissions/:id', auth, instructor, wrap(async (req, res) => {
   if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.sendStatus(400);
   const { expectedFeedbackVersion, ...changes } = parse(z.object({
@@ -945,13 +956,21 @@ app.patch('/api/instructor/submissions/:id', auth, instructor, wrap(async (req, 
     current,
   });
 }));
+app.get('/api/enrollment-status', (_req, res) => res.json({ open: publicEnrollmentOpen, checkoutAvailable }));
 app.post('/api/payments/checkout',auth,wrap(async(req,res)=>{
+  if (!publicEnrollmentOpen) return res.status(403).json({ error: 'Public enrollment is currently closed.' });
+  if (!checkoutAvailable) return res.status(503).json({ error: 'Payments are not configured yet' });
   const {plan}=parse(z.object({plan:z.enum(['self','mentored'])}),req.body);
   const price=plan==='self'?process.env.STRIPE_PRICE_SELF:process.env.STRIPE_PRICE_MENTORED;
-  if(!stripe||!price)return res.status(503).json({error:'Payments are not configured yet'});
   const session=await createCheckoutSession({stripe,Payment,user:req.user,plan,price,origin});
   res.json({url:session.url});
 }));
 app.get('/api/health',(req,res)=>res.json({ok:true}));
-app.use((err,req,res,next)=>{console.error(err);res.status(err.status||500).json({error:err.status?err.message:'Server error'})});
+app.use((err,req,res,next)=>{
+  const status = err.status || 500;
+  if (status >= 500) console.error('Academy request failed', {
+    method: req.method, route: req.route?.path, error: err.name,
+  });
+  res.status(status).json({ error: status < 500 ? err.message : 'Server error' });
+});
 app.listen(Number(process.env.PORT)||4000,()=>console.log('Academy API listening'));

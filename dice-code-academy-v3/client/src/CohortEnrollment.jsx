@@ -142,9 +142,9 @@ export default function CohortEnrollment({ api }) {
 
       <section className="wrap enroll-section enroll-apply" aria-labelledby="cohort-tuition">
         <div>
-          <h2 id="cohort-tuition">Tuition &amp; guarantee</h2>
-          <p className="enroll-price">$499</p>
-          <p>Proposed founding cohort tuition. Final tuition and the 14-day full-refund window will be confirmed before enrollment opens.</p>
+          <h2 id="cohort-tuition">Mentorship tuition</h2>
+          <p className="enroll-price">$799</p>
+          <p>The total includes the $50 application fee.</p>
           <p>Applying is free. Your application will be reviewed before any enrollment or payment.</p>
         </div>
         <div className="enroll-form-panel">

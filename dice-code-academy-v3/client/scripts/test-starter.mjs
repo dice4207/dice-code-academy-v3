@@ -374,7 +374,7 @@ try {
     });
     const previewBounds = await capstoneImage.boundingBox();
     assert(previewBounds && previewBounds.x >= 0 && previewBounds.x + previewBounds.width <= width);
-    await practiceProgress.getByRole('link', { name: 'Compare enrollment options' }).click();
+    await practiceProgress.getByRole('link', { name: 'View enrollment status' }).click();
     assert.equal(new URL(page.url()).hash, '#pricing');
 
     const capstonePractice = page.locator('#free-capstone-practice');

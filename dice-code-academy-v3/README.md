@@ -55,7 +55,7 @@ Replace the example email with their registration email. The student can reload 
 - Choose **Oldest first** under **Sort applications** to review the earliest matching applications first.
 - **Due follow-ups** opens with the earliest due dates first. Applications with the same due date are ordered by when they arrived.
 - Choose **Upcoming** under **Filter by follow-up** to see dates after today in Central time, earliest first.
-- The application page shows 10 planned seats, proposed tuition of $499, and pending refund terms. Confirm the public start date, tuition, and refund window before opening paid enrollment.
+- The application page shows 10 planned seats and $799 Mentorship tuition, including the $50 application fee. The $299 Self-Paced price also includes the fee. Before opening paid enrollment, confirm the public start date, how instructional units are measured for each track, and when inactivity constitutes notice of withdrawal. Provide the required cancellation notice with the enrollment agreement.
 - TaskFlow is shown using a local screenshot. Update the showcase when a hosted demo is available.
 
 ## Account email
@@ -77,6 +77,8 @@ npm.cmd run test:payments --prefix server
 ```
 
 ## Firebase Hosting and Cloud Run deployment
+
+Public cohort applications and checkout are closed by default. Keep `ACADEMY_PUBLIC_ENROLLMENT_ENABLED` false during private testing and while the approval and enrollment materials are pending. Existing enrolled and instructor accounts retain access. Enable public enrollment only after confirming applicable Wisconsin school and program approval and reviewing the published offer, catalog, enrollment terms, cancellation notice, privacy disclosure, and refund process. Checkout also requires configured prices, a Stripe API key, and a webhook signing secret.
 
 The repository includes a Firebase Hosting rewrite for `/api/**` to a Cloud Run service named `dice-academy-api` in `us-central1`. The root `Dockerfile` packages the API and the client modules it imports at runtime. `.firebaserc` selects the existing `dice-jones-academy` Google Cloud project as the staging default. Use a separate project for production.
 

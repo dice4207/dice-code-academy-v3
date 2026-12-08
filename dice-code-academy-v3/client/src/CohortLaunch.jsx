@@ -2,7 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 
 const launchWeeks = [
   [4, 'Foundation & pre-sale', [
-    ['dates', 'Lock dates, seats, and tuition', 'Confirm a Monday start date, the cohort cap, founding tuition, and when the 14-day refund window begins.'],
+    ['dates', 'Lock dates, seats, and tuition', 'Confirm a Monday start date, the cohort cap, and the total price shown for each track.'],
+    ['refund-policy-review', 'Review the cancellation and refund policy', 'Confirm which approval steps apply and reconcile the instructional units, withdrawal date, and included application fee with the enrollment terms.'],
+    ['cancellation-notice', 'Verify delivery of the cancellation notice', 'Confirm how students receive the cancellation notice and how staff record the date each student received written acceptance.'],
+    ['refund-practice', 'Walk through a refund case', 'Use a sample cancellation and a sample withdrawal to check the deadline, completed units, refund amount, and records staff will save.'],
     ['checkout', 'Publish the enrollment page and verify checkout', 'Publish the landing page when terms are approved. Test Stripe receipts and onboarding in test mode before any authorized $1 live check.'],
     ['onboarding', 'Verify the onboarding form', 'Test GitHub username, operating system, time zone, goal, and instructor access.'],
   ]],
